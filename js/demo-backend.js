@@ -166,7 +166,7 @@ var T = {
   contribs:  [["id","s"],["eventId","s"],["sid","s"],["amount","n"],["refunded","b"],["at","n"]],
   music:     [["id","s"],["sid","s"],["name","s"],["title","s"],["url","s"],["videoId","s"],["story","s"],["status","s"],["played","b"],["playedAt","n"],["paid","n"],["createdAt","n"],["note","s"],["minutes","n"]],
   // 1인 1역할 : tool = check(명단 체크) · tasks(할 일 체크) · device(기기 대여)
-  roles:     [["id","s"],["name","s"],["icon","s"],["tool","s"],["label","s"],["items","s"],["devices","n"],["slots","n"],["male","n"],["female","n"],["desc","s"],["active","b"],["order","n"],["basePt","n"],["dailyPt","n"],["rule","s"],["roster","s"],["signWhen","s"]],
+  roles:     [["id","s"],["name","s"],["icon","s"],["tool","s"],["label","s"],["items","s"],["devices","n"],["slots","n"],["male","n"],["female","n"],["desc","s"],["active","b"],["order","n"],["basePt","n"],["dailyPt","n"],["rule","s"],["roster","s"],["signWhen","s"],["fixed","s"]],
   assigns:   [["roleId","s"],["sid","s"],["at","n"]],
   roleLogs:  [["id","s"],["roleId","s"],["sid","s"],["date","s"],["kind","s"],["data","s"],["at","n"],["termId","s"]],
   devices:   [["roleId","s"],["no","n"],["holder","s"],["at","n"]],
@@ -208,8 +208,8 @@ function doGet() {
    · 캐시는 6시간 지나거나 지워지면 시트에서 다시 읽어요. (시트를 손으로 고쳤다면 설정 → '시트에서 다시 읽기')
    · TV2 : { s: 스키마, k: 캐시 열쇠, n: 다음 번호, v: 전체 버전, t: { 표이름: [버전, 조각 수, 줄 수] } }
    --------------------------------------------------------------------- */
-var SCHEMA_V = "hub-2026-12-03f";
-var BUILD = "2026-12-03i"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
+var SCHEMA_V = "hub-2026-12-03g";
+var BUILD = "2026-12-03l"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
 var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false, _pend = {}, _next = {};
 function cache_() { return CacheService.getScriptCache(); }
 function tvLoad_(fresh) {
@@ -492,7 +492,15 @@ function dayStr_(ts) {
 }
 function role_(id) { return rows_("roles").filter(function (r) { return r.id === id; })[0]; }
 function roleItems_(r) { try { return JSON.parse(r.items || "[]"); } catch (e) { return []; } }
-function roleView_(r) { var o = clean_(r); o.items = roleItems_(r); o.roster = roleRoster_(r); o.signWhen = signWhen_(r); o.tools = roleTools_(r); return o; }
+function roleView_(r) { var o = clean_(r); o.items = roleItems_(r); o.roster = roleRoster_(r); o.signWhen = signWhen_(r); o.tools = roleTools_(r); o.fixed = roleFixed_(r); return o; }
+// 📌 고정 인원 : 지원 전에 선생님이 미리 정한 학생 (쉬는 학생은 빼요)
+function roleFixed_(r) {
+  var a = []; try { a = JSON.parse(r.fixed || "[]"); } catch (e) {}
+  if (!Array.isArray(a)) return [];
+  var on = {}; rows_("students").forEach(function (s) { if (s.active) on[s.id] = s; });
+  return a.map(String).filter(function (id, k, x) { return on[id] && x.indexOf(id) === k; });
+}
+function fixedRoleOf_(sid) { return rows_("roles").filter(function (r) { return r.active && roleFixed_(r).indexOf(sid) >= 0; })[0] || null; }
 // 명단 체크 대상 (비어 있으면 반 전체)
 function roleRoster_(r) { try { var a = JSON.parse(r.roster || "[]"); return Array.isArray(a) ? a.map(String) : []; } catch (e) { return []; } }
 // 선생님께 검사받는 때 (기기 대여는 기본 '오후')
@@ -620,12 +628,13 @@ function finishTerm_(t, base, marks) {
 function assignByPref_(t) {
   var roles = rows_("roles").filter(function (r) { return r.active; }).sort(function (a, b) { return a.order - b.order; });
   var studs = shuffle_(rows_("students").filter(function (s) { return s.active; }));
-  var cap = {}, total = 0;
-  roles.forEach(function (r) { cap[r.id] = r.slots; total += r.slots; });
-  // 자리가 학생보다 많으면 큰 역할부터 한 자리씩 줄여 골고루
+  var cap = {}, total = 0, FX = {}, fxUsed = {};
+  roles.forEach(function (r) { FX[r.id] = roleFixed_(r).filter(function (id) { if (fxUsed[id]) return false; fxUsed[id] = 1; return true; }); });
+  roles.forEach(function (r) { cap[r.id] = Math.max(r.slots, FX[r.id].length); total += cap[r.id]; });
+  // 자리가 학생보다 많으면 큰 역할부터 한 자리씩 줄여 골고루 (고정 인원 밑으로는 안 줄여요)
   while (total > studs.length && total > 0) {
-    var big = shuffle_(roles.slice()).sort(function (a, b) { return cap[b.id] - cap[a.id]; })[0];
-    if (!cap[big.id]) break;
+    var big = shuffle_(roles.filter(function (r) { return cap[r.id] > FX[r.id].length; })).sort(function (a, b) { return cap[b.id] - cap[a.id]; })[0];
+    if (!big) break;
     cap[big.id]--; total--;
   }
   var mem = {}, given = {}, apps = {}, MK = {}, used = [], sure = 0, stopped = 0;
@@ -642,6 +651,9 @@ function assignByPref_(t) {
   };
   var canTake = function (r, s) { var q = quota(r); if (q.left <= 0) return false; return q.any > 0 || (s.gender === "M" && q.needM > 0) || (s.gender === "F" && q.needF > 0); };
   var put = function (r, s, rank) { mem[r.id].push(s); given[s.id] = { roleId: r.id, rank: rank }; };
+  // 📌 고정 인원 먼저 → 남은 자리·성비만 지원으로 채워요
+  var SB = {}; studs.forEach(function (s) { SB[s.id] = s; });
+  roles.forEach(function (r) { FX[r.id].forEach(function (id) { if (SB[id]) put(r, SB[id], "fix"); }); });
   var weight = function (sc) { return sc >= 1 ? 2 : sc <= -1 ? 0.5 : 1; };
   for (var k = 0; k < 3; k++) {
     shuffle_(roles.slice()).forEach(function (r) {
@@ -688,12 +700,15 @@ function assignByPref_(t) {
   });
   rewrite_("assigns", Object.keys(given).map(function (sid) { return { roleId: given[sid].roleId, sid: sid, at: now_() }; }));
   used.forEach(function (m) { if (m._row) { m.score = 0; m.at = now_(); save_("marks", m); } }); // 혜택·불이익을 받은 평가는 초기화
-  var by = { 1: 0, 2: 0, 3: 0, 0: 0 };
+  var by = { 1: 0, 2: 0, 3: 0, 0: 0, fix: 0 };
   Object.keys(given).forEach(function (sid) { by[given[sid].rank]++; });
   return { given: given, byChoice: by, none: rest().map(function (s) { return s.id; }), short: short, applied: Object.keys(apps).length, sure: sure, stopped: stopped };
 }
 function roleInfo_(r) {
-  return { id: r.id, name: r.name, icon: r.icon, tool: r.tool, desc: r.desc, slots: r.slots, male: r.male, female: r.female, basePt: r.basePt || 0, dailyPt: r.dailyPt || 0, rule: r.rule || "" };
+  var fx = roleFixed_(r), st = {}; rows_("students").forEach(function (s) { st[s.id] = s; });
+  var fm = fx.filter(function (id) { return st[id].gender === "M"; }).length, ff = fx.filter(function (id) { return st[id].gender === "F"; }).length;
+  return { id: r.id, name: r.name, icon: r.icon, tool: r.tool, desc: r.desc, slots: r.slots, male: r.male, female: r.female, basePt: r.basePt || 0, dailyPt: r.dailyPt || 0, rule: r.rule || "",
+           fixedN: fx.length, open: Math.max(0, r.slots - fx.length), maleOpen: Math.max(0, (r.male || 0) - fm), femaleOpen: Math.max(0, (r.female || 0) - ff) };
 }
 
 /* ---------- 자리 바꾸기 : 잘라서 저장하는 큰 자료 ---------- */
@@ -727,8 +742,9 @@ function settingsPublic_() {
   var st = settings_();
   return {
     className: st.className || "",
-    allowNumChange: bool_(st.allowNumChange, true),
-    allowNameChange: bool_(st.allowNameChange, true),
+    // 학생이 이름·번호를 바꾸는 건 선생님이 켰을 때만 (기본: 처음 한 번 정하면 잠김)
+    allowNumChange: bool_(st.stuNumEdit, false),
+    allowNameChange: bool_(st.stuNameEdit, false),
     musicPrice: Math.max(0, int_(st.musicPrice, 5)),
     musicLimit: Math.max(0, int_(st.musicLimit, 0)),
     musicAuto: bool_(st.musicAuto, false),
@@ -892,7 +908,7 @@ var STU = {
   roleData: function (me, d) {
     var r = roleGate_(me, d.roleId, d.rtok), today = dayStr_(), only = roleRoster_(r);
     var roster = rows_("students").filter(function (s) { return s.active && (!only.length || only.indexOf(s.id) >= 0); }).sort(function (a, b) { return a.num - b.num; })
-      .map(function (s) { return { id: s.id, num: s.num, name: s.name, gender: s.gender || "" }; });
+      .map(function (s) { return { id: s.id, num: s.num, name: s.name }; }); // (성별은 보내지 않아요 : 필요한 것만)
     // 날마다 0시에 새로 시작 : 오늘 기록만
     var logs = rows_("roleLogs").filter(function (l) { return l.roleId === r.id && l.date === today; }).sort(function (a, b) { return b.at - a.at; });
     var data = logs.filter(function (l) { return ["save", "check", "tasks"].indexOf(l.kind) >= 0; });
@@ -930,7 +946,8 @@ var STU = {
   roleBoard: function (me) {
     var t = curTerm_(), ph = phase_();
     var roles = rows_("roles").filter(function (r) { return r.active; }).sort(function (a, b) { return a.order - b.order; }).map(roleInfo_);
-    var out = { phase: ph, term: t ? { title: t.title, startDate: t.startDate, endDate: t.endDate, status: t.status } : null, roles: roles, members: {}, myApp: null, mine: myRoleIds_(me.id), blocked: [], perks: {} };
+    var fr = fixedRoleOf_(me.id);
+    var out = { phase: ph, term: t ? { title: t.title, startDate: t.startDate, endDate: t.endDate, status: t.status } : null, roles: roles, members: {}, myApp: null, mine: myRoleIds_(me.id), blocked: [], perks: {}, fixedRole: fr ? fr.name : "" };
     rows_("marks").forEach(function (m) {
       if (m.sid !== me.id) return;
       if (m.veryBad) out.blocked.push(m.roleId);   // ⛔ 지원할 수 없어요
@@ -950,6 +967,8 @@ var STU = {
   roleApply: function (me, d) {
     var t = curTerm_();
     if (phase_() !== "apply" || !t || t.status !== "apply") throw UErr("CLOSED", "지금은 역할 지원 기간이 아니에요.");
+    var fr = fixedRoleOf_(me.id);
+    if (fr) throw UErr("FIXED", "선생님이 '" + fr.name + "' 역할로 미리 정해 두었어요. 지원하지 않아도 돼요.");
     var ok = rows_("roles").filter(function (r) { return r.active; }).map(function (r) { return r.id; });
     var c = [d.c1, d.c2, d.c3].map(function (x) { return ok.indexOf(String(x || "")) >= 0 ? String(x) : ""; });
     need_(c[0], "1지망 역할을 골라 주세요.");
@@ -1019,7 +1038,7 @@ var STU = {
   updateProfile: function (me, d) {
     var st = settingsPublic_();
     if (d.name != null && String(d.name).trim() !== me.name) {
-      need_(st.allowNameChange || !me.name, "지금은 이름을 바꿀 수 없어요. 선생님께 말씀드려요.");
+      need_(st.allowNameChange || !me.name, "이름은 처음 한 번만 정할 수 있어요. 바꾸려면 선생님께 말씀드려요.");
       var name = str_(d.name, 10);
       need_(name.length >= 1, "이름을 적어 주세요.");
       me.name = name;
@@ -1031,9 +1050,15 @@ var STU = {
       if (rows_("students").some(function (s) { return s.num === num && s.id !== me.id; })) throw UErr("DUP_NUM", num + "번은 이미 다른 친구가 쓰고 있어요.");
       me.num = num;
     }
+    // 성별 : 비어 있을 때 처음 한 번만 (그다음은 선생님만)
+    if (d.gender != null && gender_(d.gender) && gender_(d.gender) !== me.gender) {
+      need_(!me.gender, "성별은 처음 한 번만 정할 수 있어요. 바꾸려면 선생님께 말씀드려요.");
+      me.gender = gender_(d.gender);
+      if (!d.avatar) me.avatar = me.gender === "F" ? "girl" : "boy";
+    }
     if (d.avatar === "boy" || d.avatar === "girl") me.avatar = d.avatar;
     save_("students", me);
-    return { num: me.num, name: me.name, avatar: me.avatar };
+    return { num: me.num, name: me.name, avatar: me.avatar, gender: me.gender || "" };
   },
   changePw: function (me, d) {
     if (me.pwHash !== pwHash_(me.id, String(d.oldPw || ""))) throw UErr("BAD_PW", "지금 비밀번호가 맞지 않아요.");
@@ -1091,7 +1116,7 @@ var STU = {
 /* =====================================================================
    선생님 기능
    ===================================================================== */
-var TEA_READ = { tState: 1, seatInit: 1, seatHistList: 1, seatHistGet: 1, seatPickGet: 1, seatBackupList: 1, seatBackupRestore: 1 }; // 읽기만 : 자물쇠 없이 빠르게
+var TEA_READ = { presentLoad: 1, tState: 1, seatInit: 1, seatHistList: 1, seatHistGet: 1, seatPickGet: 1, seatBackupList: 1, seatBackupRestore: 1 }; // 읽기만 : 자물쇠 없이 빠르게
 var TEA = {
   // 선생님 화면 자료 : 처음엔 전부, 그다음부터는 바뀐 표에 해당하는 것만 (tv 비교)
   tState: function (d) {
@@ -1462,6 +1487,52 @@ var TEA = {
     setSetting_("rolePhase", "none");
     return true;
   },
+  // 🎤 발표 관리 : 뽑기·자발 발표 기록은 한 덩어리로 저장 (학생 이름은 시트 명단에서)
+  presentLoad: function () { return { data: blobGet_("blobs", "present") }; },
+  presentSave: function (d) {
+    need_(d.data && typeof d.data === "object", "저장할 자료가 없어요.");
+    var cur = blobGet_("blobs", "present");
+    if (cur && cur.__at && d.data.__at && cur.__at > d.data.__at) return { stale: true, data: cur }; // 다른 컴퓨터에서 더 최근에 저장
+    blobPut_("blobs", "present", d.data);
+    return { ok: true };
+  },
+  // 쌓인 발표 횟수 × 발표 포인트를 한꺼번에 지급 (랜덤 뽑기 + 자발 발표)
+  presentPay: function (d) {
+    var data = d.data;
+    need_(data && typeof data === "object", "자료가 없어요.");
+    var pt = Math.max(0, Math.min(100, int_((data.settings || {}).pt, 1))), un = data.unpaid || {}, n = 0, total = 0, cnt = 0;
+    need_(pt > 0, "발표 포인트를 1 이상으로 정해 주세요.");
+    batch_(function () {
+      Object.keys(un).forEach(function (sid) {
+        var x = un[sid] || {}, dr = Math.max(0, int_(x.d, 0)), sf = Math.max(0, int_(x.s, 0)), c = dr + sf;
+        if (!c || !student_(sid)) return;
+        addPoints_(sid, c * pt, "present", "발표 " + c + "번 (뽑기 " + dr + " · 자발 " + sf + ") × " + pt, "");
+        n++; total += c * pt; cnt += c;
+      });
+    });
+    need_(n, "지급할 발표 포인트가 없어요.");
+    data.unpaid = {};
+    data.payLog = (data.payLog || []).concat([{ at: now_(), n: n, total: total, count: cnt, pt: pt }]).slice(-50);
+    data.__at = now_();
+    blobPut_("blobs", "present", data);
+    return { data: data, count: n, total: total, presents: cnt };
+  },
+  // 📌 고정 인원 정하기 (지원 전에) : 다른 역할에 고정돼 있던 학생은 옮겨 와요
+  roleFixSet: function (d) {
+    var r = role_(d.roleId);
+    need_(r, "역할을 찾을 수 없어요.");
+    var on = {}; rows_("students").forEach(function (s) { if (s.active) on[s.id] = 1; });
+    var ids = (d.sids || []).map(String).filter(function (id, k, a) { return on[id] && a.indexOf(id) === k; });
+    need_(ids.length <= r.slots, "'" + r.name + "' 역할 인원(" + r.slots + "명)보다 많이 고정할 수 없어요.");
+    rows_("roles").forEach(function (x) {
+      if (x.id === r.id) return;
+      var a = roleFixed_(x), b = a.filter(function (id) { return ids.indexOf(id) < 0; });
+      if (b.length !== a.length) { x.fixed = b.length ? JSON.stringify(b) : ""; save_("roles", x); }
+    });
+    r.fixed = ids.length ? JSON.stringify(ids) : "";
+    save_("roles", r);
+    return { count: ids.length };
+  },
   // 배정하기 : 지원 마감 → 1·2·3지망 우선 배정
   termAssign: function () {
     var t = curTerm_();
@@ -1472,7 +1543,7 @@ var TEA = {
     batch_(function () {
       Object.keys(res.given).forEach(function (sid) {
         var g = res.given[sid], r = role_(g.roleId);
-        note_(sid, "📋 이번 역할은 '" + r.name + "'이에요!" + (g.rank ? " (" + g.rank + "지망)" : "") + " '우리 반 역할'에서 친구들 역할도 볼 수 있어요.", "assign");
+        note_(sid, "📋 이번 역할은 '" + r.name + "'이에요!" + (g.rank === "fix" ? " (선생님이 정한 고정 역할)" : g.rank ? " (" + g.rank + "지망)" : "") + " '우리 반 역할'에서 친구들 역할도 볼 수 있어요.", "assign");
       });
       res.none.forEach(function (sid) { note_(sid, "이번에는 자리가 모자라 역할이 없어요. 다음에 꼭 기회가 있어요!", "assign"); });
     });
@@ -1616,8 +1687,8 @@ var TEA = {
   settingsSave: function (d) {
     if (d.className != null) setSetting_("className", str_(d.className, 20));
     if (d.pointName != null) setSetting_("pointName", str_(d.pointName, 8) || "포인트");
-    if (d.allowNumChange != null) setSetting_("allowNumChange", d.allowNumChange ? "true" : "false");
-    if (d.allowNameChange != null) setSetting_("allowNameChange", d.allowNameChange ? "true" : "false");
+    if (d.allowNumChange != null) setSetting_("stuNumEdit", d.allowNumChange ? "true" : "false");
+    if (d.allowNameChange != null) setSetting_("stuNameEdit", d.allowNameChange ? "true" : "false");
     if (d.musicPrice != null) setSetting_("musicPrice", String(Math.max(0, int_(d.musicPrice, 0))));
     if (d.musicOpen != null) setSetting_("musicOpen", d.musicOpen ? "true" : "false");
     if (d.musicLimit != null) setSetting_("musicLimit", String(Math.max(0, Math.min(60, int_(d.musicLimit, 0))))); // 한 곡 최대 재생(분), 0 = 끝까지

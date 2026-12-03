@@ -9,6 +9,12 @@
   const saveCache = (() => { let t = 0; return () => { clearTimeout(t); t = setTimeout(() => { try { if (D && C.tTok()) localStorage.setItem(CK, JSON.stringify({ tok: C.tTok().slice(-12), D })); } catch (e) {} }, 400); }; })();
   const loadCache = () => { try { const c = JSON.parse(localStorage.getItem(CK) || "null"); return c && c.tok === C.tTok().slice(-12) ? c.D : null; } catch (e) { return null; } };
   const dropCache = () => { try { localStorage.removeItem(CK); } catch (e) {} };
+  // 🔒 잠그기 : 이 컴퓨터에 남은 학생 이름 사본도 지워요 (시트에 이미 저장된 것만 · 못 올린 자료는 남겨요)
+  const dropNames = () => { try {
+    localStorage.removeItem("hub.seat.hub"); localStorage.removeItem("hub.present");
+    const st = JSON.parse(localStorage.getItem("hub.seat.store") || "null"); if (st && st.synced) localStorage.removeItem("hub.seat.store");
+    if (window.__present) window.__present.reset();
+  } catch (e) {} };
   function merge(r) {
     if (!r || r.unchanged) return false;
     if (r.partial && D) { Object.keys(r).forEach((k) => { if (k !== "partial") D[k] = r[k]; }); }
@@ -165,7 +171,7 @@
       : C.frame({ icon: "star", title: C.title2("선생님", "관리실"), ribbon: esc(D.settings.className || "우리 반") + " 학급 허브 · 버튼을 눌러 관리해요", actions });
     dirty = false;
     el.oninput = el.onchange = (e) => { if (e.target.matches("input:not([type=checkbox]), textarea, select")) dirty = true; };
-    C.$("#tOut").onclick = () => { C.setTTok(""); dropCache(); stopPoll(); D = null; location.hash = ""; login(); };
+    C.$("#tOut").onclick = () => { if (window.PresentFlush) window.PresentFlush(); C.setTTok(""); dropCache(); dropNames(); stopPoll(); D = null; location.hash = ""; login(); };
     C.$("#tRef").onclick = (e) => C.busy(e.target, async () => { await refresh(true); render(); C.toast("🔄 새로 불러왔어요"); });
     C.$$("[data-home]").forEach((b) => (b.onclick = () => go("")));
     if (mod && mod.teacher) { mod.teacher.render(el, ctx); window.scrollTo(0, 0); return; }
