@@ -29,10 +29,12 @@
     if (D.phase === "apply" && cur) {
       const apps = D.apps.filter((a) => a.termId === cur.id && ctx.stu(a.sid));
       const by = (rid, k) => apps.filter((a) => a["c" + k] === rid);
-      const not = st.filter((s) => !apps.some((a) => a.sid === s.id));
-      top = '<div class="pcard lemon"><div class="row"><h2 class="grow" style="margin:0">📢 역할 지원 받는 중 · ' + esc(cur.title) + '</h2><span class="tag ok">' + apps.length + " / " + st.length + "명 지원</span></div>" +
+      const fixedAll = [].concat(...roles.map((r) => r.fixed || []));
+      const not = st.filter((s) => !apps.some((a) => a.sid === s.id) && fixedAll.indexOf(s.id) < 0);
+      const cand = st.length - fixedAll.length;
+      top = '<div class="pcard lemon"><div class="row"><h2 class="grow" style="margin:0">📢 역할 지원 받는 중 · ' + esc(cur.title) + '</h2><span class="tag ok">' + apps.filter((a) => fixedAll.indexOf(a.sid) < 0).length + " / " + cand + "명 지원</span>" + (fixedAll.length ? '<span class="tag">📌 고정 ' + fixedAll.length + "명</span>" : "") + "</div>" +
         '<div class="scroll mt"><table class="ptable"><thead><tr><th>역할</th><th>자리 (성비)</th><th class="num">1지망</th><th class="num">2지망</th><th class="num">3지망</th><th>1지망 학생</th></tr></thead><tbody>' +
-        roles.map((r) => '<tr><td style="white-space:nowrap"><b>' + esc(r.name) + '</b></td><td style="white-space:nowrap">' + r.slots + "명 · " + ratio(r) + '</td><td class="num' + (by(r.id, 1).length > r.slots ? " minus" : "") + '">' + by(r.id, 1).length + '</td><td class="num">' + by(r.id, 2).length + '</td><td class="num">' + by(r.id, 3).length + '</td><td class="small">' +
+        roles.map((r) => '<tr><td style="white-space:nowrap"><b>' + esc(r.name) + '</b></td><td style="white-space:nowrap">' + r.slots + "명 · " + ratio(r) + ((r.fixed || []).length ? '<div class="small">📌 고정 ' + r.fixed.length + " → 모집 " + Math.max(0, r.slots - r.fixed.length) + "명</div>" : "") + '</td><td class="num' + (by(r.id, 1).length > r.slots - (r.fixed || []).length ? " minus" : "") + '">' + by(r.id, 1).length + '</td><td class="num">' + by(r.id, 2).length + '</td><td class="num">' + by(r.id, 3).length + '</td><td class="small">' +
           by(r.id, 1).map((a) => esc(ctx.sName(a.sid))).join(", ") + "</td></tr>").join("") + "</tbody></table></div>" +
         '<p class="small">1지망이 자리보다 많으면 빨간 숫자예요 → 추첨으로 정하고, 떨어진 학생은 2·3지망으로 가요.</p>' +
         (not.length ? '<div class="row mt"><span class="small">아직 지원 안 한 학생</span>' + not.map((s) => '<span class="tag gray">' + s.num + " " + esc(s.name || "") + "</span>").join("") + '</div><p class="small">지원하지 않은 학생은 남은 자리에 골고루 들어가요.</p>' : "") +
@@ -53,12 +55,24 @@
         '<div class="field"><label>시작 날짜</label><input class="pinput" type="date" id="ts" value="' + C.today() + '"></div><div class="field"><label>끝 날짜 (역할 기간)</label><input class="pinput" type="date" id="te"></div></div>' +
         '<button class="pbtn lg" id="start">🚀 역할배정 시작하기</button></div>';
     }
+    // 📌 고정 인원 : 지원 전에 미리 정해 두면, 인원·성비에서 고정 인원을 뺀 나머지만 지원으로 배정해요
+    const gOf = (id) => (ctx.stu(id) || {}).gender;
+    const fixCard = '<div class="sec-title">' + PX.svg("star") + "📌 고정 인원 (지원하기 전에 미리 정하기)</div>" +
+      '<div class="pcard paper"><p class="small">미리 정한 학생은 지원하지 않아도 그 역할이 돼요. 역할 인원·성비에서 <b>고정 인원을 뺀 나머지</b>만 지원으로 배정해요.</p>' +
+      '<div class="scroll"><table class="ptable" id="fxtab"><thead><tr><th>역할</th><th>인원 (성비)</th><th>📌 고정 학생</th><th>지원으로 뽑는 자리</th><th></th></tr></thead><tbody>' +
+      roles.map((r) => {
+        const fx = r.fixed || [], fm = fx.filter((id) => gOf(id) === "M").length, ff = fx.filter((id) => gOf(id) === "F").length;
+        const open = Math.max(0, r.slots - fx.length), om = Math.max(0, (r.male || 0) - fm), of = Math.max(0, (r.female || 0) - ff);
+        return '<tr data-id="' + esc(r.id) + '"><td><b>' + esc(r.name) + "</b></td><td>" + r.slots + "명 · " + ratio(r) + "</td><td>" + (fx.map((id) => '<span class="tag" style="background:var(--' + (gOf(id) === "F" ? "pink" : "sky") + ')">' + esc(ctx.sName(id)) + "</span>").join(" ") || '<span class="muted small">없음</span>') +
+          "</td><td><b>" + open + "명</b>" + (r.male || r.female ? ' <span class="small">(남 ' + om + " · 여 " + of + ")</span>" : "") + '</td><td><button class="pbtn sm white" data-fx="' + esc(r.id) + '">📌 고르기</button></td></tr>';
+      }).join("") + "</tbody></table></div><p class=\"small\">📌 정해 둔 고정 인원은 <b>다음 역할 배정</b>(배정하기 버튼)부터 적용돼요. 지금 맡고 있는 역할은 바뀌지 않아요.</p></div>";
     // 역할별 포인트
     const pts = '<div class="sec-title">' + PX.svg("coin") + "역할별 포인트 · 포인트 규칙</div>" +
-      '<div class="pcard paper"><div class="scroll"><table class="ptable" id="ptab"><thead><tr><th>역할</th><th>기본 ' + pt + '<div class="small">기간이 끝날 때</div></th><th>완료 ' + pt + '<div class="small">\'오늘 역할 완료하기\' 1번마다</div></th><th style="min-width:320px">포인트 규칙 (역할 맡은 학생 화면에 보여요)</th></tr></thead><tbody>' +
+      '<div class="pcard paper"><div class="scroll"><table class="ptable" id="ptab"><thead><tr><th>역할</th><th>기본 ' + pt + '<div class="small">기간이 끝날 때</div></th><th>✍️ 검사받기 성공<div class="small">하루 1번 · 선생님 서명하면 자동 지급</div></th><th>🏅 도장 1개<div class="small">임무 완료! 도장 받기 (켠 역할만)</div></th><th style="min-width:320px">포인트 규칙 (역할 맡은 학생 화면에 보여요)</th></tr></thead><tbody>' +
       roles.map((r) => '<tr data-id="' + esc(r.id) + '"><td><b>' + esc(r.name) + '</b></td><td><input class="pinput sm" type="number" min="0" max="999" name="basePt" value="' + (r.basePt || 0) + '" style="width:84px"></td>' +
-        '<td><input class="pinput sm" type="number" min="0" max="99" name="dailyPt" value="' + (r.dailyPt || 0) + '" style="width:84px"></td><td><textarea class="pinput sm" name="rule" maxlength="300" style="min-height:104px;width:100%;line-height:1.6">' + esc(r.rule || "") + "</textarea></td></tr>").join("") +
-      '</tbody></table></div><div class="row mt"><button class="pbtn" id="savePts">저장</button><span class="small">완료 ' + pt + "는 학생이 누르면 바로 들어가요. 0이면 주지 않아요.</span></div></div>";
+        '<td><input class="pinput sm" type="number" min="0" max="99" name="dailyPt" value="' + (r.dailyPt || 0) + '" style="width:84px"></td>' +
+        '<td>' + ((r.tools || []).indexOf("mission") >= 0 ? '<input class="pinput sm" type="number" min="0" max="99" name="missionPt" value="' + (r.missionPt || 0) + '" style="width:84px">' : '<span class="small muted">꺼짐 (역할 설정에서 켜요)</span>') + '</td><td><textarea class="pinput sm" name="rule" maxlength="300" style="min-height:104px;width:100%;line-height:1.6">' + esc(r.rule || "") + "</textarea></td></tr>").join("") +
+      '</tbody></table></div><div class="row mt"><button class="pbtn" id="savePts">저장</button><span class="small">✍️·🏅 포인트는 선생님이 비밀번호로 확인하는 순간 자동으로 들어가요. 0이면 주지 않아요.</span></div></div>';
     // 학생별 역할 평가 (👍·👎·⛔) : 역할 완료할 때 매기고, 여기서 고치거나 ⛔를 풀어요
     const marks = D.marks.filter((m) => (m.score || m.veryBad) && ctx.stu(m.sid) && D.roles.some((r) => r.id === m.roleId));
     const ev = '<div class="sec-title">' + PX.svg("star") + "역할 평가 (👍 잘했어요 · 👎 아쉬워요 · ⛔ 매우 못함)</div>" +
@@ -73,10 +87,22 @@
     const hist = past.length ? '<div class="sec-title">' + PX.svg("clip") + "지난 역할 기간</div>" + '<div class="pcard paper"><table class="ptable"><thead><tr><th>이름</th><th>기간</th><th class="num">인원</th><th class="num">지급한 ' + pt + "</th><th></th></tr></thead><tbody>" +
       past.map((t) => { const res = JSON.parse(t.result || "{}"), mem = res.members || []; return "<tr><td>" + esc(t.title) + '</td><td class="small">' + esc(t.startDate || "") + " ~ " + C.dayStr(t.closedAt) + '</td><td class="num">' + mem.length + '</td><td class="num">' + C.num(mem.reduce((s, m) => s + m.base, 0)) + '</td><td><button class="pbtn sm white" data-past="' + esc(t.id) + '">자세히</button></td></tr>'; }).join("") + "</tbody></table></div>" : "";
 
-    el.innerHTML = top + pts + ev + hist;
+    el.innerHTML = top + fixCard + pts + ev + hist;
+    if (C.$("#fxtab")) C.$("#fxtab").onclick = async (e) => {
+      const b = e.target.closest("[data-fx]"); if (!b) return;
+      const r = roles.find((x) => x.id === b.dataset.fx), mine = new Set(r.fixed || []);
+      const other = {}; roles.forEach((x) => { if (x.id !== r.id) (x.fixed || []).forEach((id) => (other[id] = x.name)); });
+      const v = await C.modal("<h3>📌 " + esc(r.name) + ' 고정 인원</h3><p class="small">최대 ' + r.slots + "명 · 다른 역할에 고정된 학생을 고르면 이 역할로 옮겨요.</p>" +
+        '<div class="pick-grid" id="fxg" style="max-height:50vh;overflow:auto">' + st.map((s) => '<div class="pick ' + (mine.has(s.id) ? "on" : "") + '" data-id="' + esc(s.id) + '"><div class="n">' + s.num + '번</div><div class="p">' + esc(s.name || "") + "</div>" + (other[s.id] ? '<div class="small">📌 ' + esc(other[s.id]) + "</div>" : "") + "</div>").join("") + "</div>" +
+        '<div class="row mt"><b id="fxn"></b><span class="grow"></span><button class="pbtn white md" data-close="no">취소</button><button class="pbtn md" data-close="ok">저장</button></div>', {
+        collect: (ov) => C.$$("#fxg .pick.on", ov).map((p) => p.dataset.id),
+        onOpen: (ov) => { const n = () => (ov.querySelector("#fxn").textContent = C.$$("#fxg .pick.on", ov).length + " / " + r.slots + "명"); ov.querySelector("#fxg").onclick = (ev2) => { const p = ev2.target.closest(".pick"); if (!p) return; if (!p.classList.contains("on") && C.$$("#fxg .pick.on", ov).length >= r.slots) return C.toast("최대 " + r.slots + "명이에요"); p.classList.toggle("on"); n(); }; n(); } });
+      if (!v) return;
+      fast(ctx, "roleFixSet", { roleId: r.id, sids: v }, (D) => { D.roles.forEach((x) => { if (x.id === r.id) x.fixed = v.slice(); else x.fixed = (x.fixed || []).filter((id) => v.indexOf(id) < 0); }); }, "📌 " + r.name + " 고정 인원 " + v.length + "명");
+    };
 
     // --- 동작
-    C.$("#savePts").onclick = (e) => ctx.act(e.target, "rolePoints", { list: C.$$("#ptab tbody tr").map((tr) => ({ id: tr.dataset.id, basePt: tr.querySelector("[name=basePt]").value, dailyPt: tr.querySelector("[name=dailyPt]").value, rule: tr.querySelector("[name=rule]").value })) }, "💰 역할별 포인트를 저장했어요");
+    C.$("#savePts").onclick = (e) => ctx.act(e.target, "rolePoints", { list: C.$$("#ptab tbody tr").map((tr) => ({ id: tr.dataset.id, basePt: tr.querySelector("[name=basePt]").value, dailyPt: tr.querySelector("[name=dailyPt]").value, missionPt: tr.querySelector("[name=missionPt]") ? tr.querySelector("[name=missionPt]").value : null, rule: tr.querySelector("[name=rule]").value })) }, "💰 역할별 포인트를 저장했어요");
     if (C.$("#mtab")) C.$("#mtab").onclick = (e) => {
       const b = e.target.closest("[data-mk]"); if (!b) return;
       const tr = b.closest("tr"), data = { sid: tr.dataset.sid, roleId: tr.dataset.rid };
@@ -98,7 +124,7 @@
       const b = e.target;
       if (!(await C.confirm("지원을 마감하고 1·2·3지망 순서로 배정할까요?\n자리보다 지원자가 많으면 추첨해요.", "배정하기"))) return;
       ctx.act(b, "termAssign", {}, (r) => {
-        setTimeout(() => C.alert("🎲 배정 완료!\n1지망 " + r.byChoice[1] + "명 · 2지망 " + r.byChoice[2] + "명 · 3지망 " + r.byChoice[3] + "명 · 남은 자리 " + r.byChoice[0] + "명" +
+        setTimeout(() => C.alert("🎲 배정 완료!\n" + (r.byChoice.fix ? "📌 고정 " + r.byChoice.fix + "명 · " : "") + "1지망 " + r.byChoice[1] + "명 · 2지망 " + r.byChoice[2] + "명 · 3지망 " + r.byChoice[3] + "명 · 남은 자리 " + r.byChoice[0] + "명" +
           (r.none.length ? "\n자리가 모자라 역할이 없는 학생 " + r.none.length + "명" : "") + (r.short.length ? "\n성비를 못 맞춘 자리: " + r.short.join(", ") : "") +
           (r.sure ? "\n👍👍 평가로 꼭 된 학생 " + r.sure + "명" : "") + (r.stopped ? "\n👎👎 평가로 그 역할에서 빠진 학생 " + r.stopped + "명" : "")), 300);
         return "📋 " + r.assigned + "명 배정!";
@@ -128,13 +154,14 @@
       const m = D.marks.find((x) => x.sid === a.sid && x.roleId === a.roleId) || {};
       const done = t ? new Set(D.roleLogs.filter((l) => l.kind === "done" && l.termId === t.id && l.sid === a.sid).map((l) => l.date)).size : 0;
       const signs = t ? new Set(D.roleLogs.filter((l) => l.kind === "sign" && l.termId === t.id && l.roleId === a.roleId).map((l) => l.date)).size : 0;
-      return { a, r, m, done, signs };
+      const stamps = t ? D.roleLogs.filter((l) => l.kind === "stamp" && l.termId === t.id && l.sid === a.sid && l.roleId === a.roleId).length : 0;
+      return { a, r, m, done, signs, stamps };
     });
     const btns = '<span class="mk-pick">' + MK.map((k) => '<button type="button" class="mkb" data-v="' + k[0] + '" title="' + k[2] + '">' + k[1] + "</button>").join("") + "</span>";
     return C.modal("<h3>🏁 " + title + '</h3><p class="small">학생마다 이번 역할을 평가해요. 아이콘을 다시 누르면 지워져요. 역할을 하지 않은 학생은 기본 ' + pt + "를 0으로 바꿔요.</p>" +
       '<div class="row small mb">' + MK.map((k) => "<span>" + k[1] + " " + k[2] + "</span>").join(" · ") + "</div>" +
-      '<div class="scroll" style="max-height:56vh;overflow:auto"><table class="ptable"><thead><tr><th>학생</th><th>역할</th><th class="num">완료한 날</th><th class="num">✍️ 검사</th><th>지금까지</th><th>평가</th><th>기본 ' + pt + "</th></tr></thead><tbody>" +
-      rows.map((x) => '<tr data-sid="' + esc(x.a.sid) + '"><td>' + esc(ctx.sName(x.a.sid)) + "</td><td>" + esc(x.r.name || "") + '</td><td class="num">' + x.done + '</td><td class="num">' + x.signs + '</td><td style="font-size:18px">' + (markIcon(x.m) || '<span class="muted small">-</span>') + "</td><td>" + btns +
+      '<div class="scroll" style="max-height:56vh;overflow:auto"><table class="ptable"><thead><tr><th>학생</th><th>역할</th><th class="num">완료한 날</th><th class="num">✍️ 검사</th><th class="num">🏅 도장</th><th>지금까지</th><th>평가</th><th>기본 ' + pt + "</th></tr></thead><tbody>" +
+      rows.map((x) => '<tr data-sid="' + esc(x.a.sid) + '"><td>' + esc(ctx.sName(x.a.sid)) + "</td><td>" + esc(x.r.name || "") + '</td><td class="num">' + x.done + '</td><td class="num">' + x.signs + '</td><td class="num">' + (x.stamps || "-") + '</td><td style="font-size:18px">' + (markIcon(x.m) || '<span class="muted small">-</span>') + "</td><td>" + btns +
         '</td><td><input class="pinput sm bp" type="number" min="0" max="999" value="' + (x.r.basePt || 0) + '" style="width:80px"></td></tr>').join("") +
       '</tbody></table></div><p class="small">평가는 다음 역할 배정에서 그 역할에 지원했을 때 확률에 반영돼요.</p><div class="row end mt"><button class="pbtn white md" data-close="no">취소</button><button class="pbtn green md" data-close="ok">' + ok + "</button></div>", {
       wide: true,
@@ -159,13 +186,14 @@
     try { b = await C.S("roleBoard"); } catch (e) { return C.err(e); }
     if (b.phase !== "apply") { el.innerHTML = '<div class="empty">' + PX.svg("star") + "지금은 역할 지원 기간이 아니에요.</div>"; return; }
     const pt = esc(ctx.pt()), my = b.myApp || ["", "", ""];
+    if (b.fixedRole) { el.innerHTML = '<div class="pcard lemon center"><div class="small">📌 선생님이 미리 정한 내 역할</div><h2 style="margin:6px 0">' + esc(b.fixedRole) + '</h2><p>이번에는 지원하지 않아도 돼요. 배정이 끝나면 메시지로 알려 줄게요!</p></div>'; return; }
     const no = (id) => b.blocked.indexOf(id) >= 0;
     const opt = (sel) => '<option value="">— 고르기 —</option>' + b.roles.map((r) => '<option value="' + esc(r.id) + '"' + (sel === r.id && !no(r.id) ? " selected" : "") + (no(r.id) ? " disabled" : "") + ">" + esc(r.name) + (no(r.id) ? " (지원할 수 없어요)" : "") + "</option>").join("");
     el.innerHTML = (b.term ? '<div class="pcard lemon mb center"><h2 style="margin:0">📢 ' + esc(b.term.title) + "</h2>" + (b.term.startDate || b.term.endDate ? '<div class="small mt">역할 기간 ' + esc(b.term.startDate || "") + " ~ " + esc(b.term.endDate || "") + "</div>" : "") + "</div>" : "") +
       '<div class="cards">' + b.roles.map((r, i) => '<div class="pcard ' + COLORS[i % 6] + '" data-role="' + esc(r.id) + '"' + (no(r.id) ? ' style="opacity:.55"' : "") + '><div class="row">' + PX.svg(r.icon || "star").replace("<svg", '<svg style="width:48px;height:48px"') + '<h3 class="grow" style="margin:0">' + esc(r.name) + "</h3></div>" +
         (no(r.id) ? '<div class="mt"><span class="tag gray">🔒 지금은 지원할 수 없어요</span></div>' : b.perks[r.id] ? '<div class="mt"><span class="tag" style="background:#fff3b0;box-shadow:inset 0 0 0 2px var(--lemon-d)">' + (b.perks[r.id] >= 2 ? "👍👍 지원하면 꼭 돼요!" : "👍 지원하면 뽑힐 확률이 높아요") + "</span></div>" : "") +
-        '<div class="mt">' + esc(r.desc || "") + '</div><div class="row mt"><span class="tag">👥 ' + r.slots + "명</span><span class=\"tag\">" + ratio(r) + "</span></div>" +
-        (r.basePt || r.dailyPt ? '<div class="row mt">' + (r.basePt ? '<span class="tag ok">기본 ' + r.basePt + " " + pt + "</span>" : "") + (r.dailyPt ? '<span class="tag ok">하루 완료 +' + r.dailyPt + "</span>" : "") + "</div>" : "") +
+        '<div class="mt">' + esc(r.desc || "") + '</div><div class="row mt"><span class="tag">👥 ' + (r.fixedN ? "뽑는 자리 " + r.open + "명 (고정 " + r.fixedN + "명)" : r.slots + "명") + "</span><span class=\"tag\">" + (r.fixedN && (r.male || r.female) ? "남 " + r.maleOpen + " · 여 " + r.femaleOpen : ratio(r)) + "</span></div>" +
+        (r.basePt || r.dailyPt ? '<div class="row mt">' + (r.basePt ? '<span class="tag ok">기본 ' + r.basePt + " " + pt + "</span>" : "") + (r.missionPt ? '<span class="tag ok">🏅 도장 +' + r.missionPt + "</span>" : "") + (r.dailyPt ? '<span class="tag ok">하루 완료 +' + r.dailyPt + "</span>" : "") + "</div>" : "") +
         (r.rule ? '<div class="small mt" style="background:rgba(255,255,255,.6);padding:8px 10px">' + nl2br(r.rule) + "</div>" : "") + "</div>").join("") + "</div>" +
       '<div class="pcard paper mt" id="form"><h2>🙋 지원하기</h2>' + (b.myApp ? '<p><span class="tag ok">지원 완료</span> 바꾸고 싶으면 다시 골라 저장해요.</p>' : "<p>하고 싶은 역할을 순서대로 골라요.</p>") +
       '<div class="grid2" style="gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">' + [1, 2, 3].map((k) => '<div class="field"><label>' + k + '지망</label><select class="pinput" id="c' + k + '">' + opt(my[k - 1]) + "</select></div>").join("") + "</div>" +

@@ -3,7 +3,7 @@
    ===================================================================== */
 (function () {
   const esc = C.esc;
-  const KIND = { give: "선생님 지급", take: "선생님 회수", undo: "되돌리기", event: "이벤트 참여", refund: "환불", music: "음악 편지", role: "역할", carry: "이월" };
+  const KIND = { give: "선생님 지급", take: "선생님 회수", undo: "되돌리기", event: "이벤트 참여", present: "발표", refund: "환불", music: "음악 편지", role: "역할", carry: "이월" };
   let f = { sid: "", kind: "", from: "", to: "", view: "list" };
 
   function teacher(el, ctx) {

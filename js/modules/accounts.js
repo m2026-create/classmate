@@ -132,8 +132,9 @@
         '<div class="row mt"><button class="pbtn green lg" id="mk">✅ ' + draft.length + "명 계정 만들기</button><button class=\"pbtn white md\" id=\"clr\">미리보기 비우기</button><span class=\"small\">" + (dsel ? dsel + "명 골랐어요" : "") + "</span></div></div>" : "") +
       "</div>" +
       '<div class="pcard lemon mt"><h2>🔐 학생이 바꿀 수 있는 것</h2><div class="row">' +
-      '<label class="check"><input type="checkbox" id="aName" ' + (st.allowNameChange ? "checked" : "") + "> 학생이 이름 바꾸기</label>" +
-      '<label class="check"><input type="checkbox" id="aNum" ' + (st.allowNumChange ? "checked" : "") + "> 학생이 번호 바꾸기</label>" +
+      '<label class="check"><input type="checkbox" id="aName" ' + (st.allowNameChange ? "checked" : "") + "> 학생이 이름 바꾸기 허용</label>" +
+      '<label class="check"><input type="checkbox" id="aNum" ' + (st.allowNumChange ? "checked" : "") + "> 학생이 번호 바꾸기 허용</label>" +
+      '<p class="small">🔒 끄면(기본) 학생은 이름·성별을 <b>처음 한 번만</b> 정할 수 있고, 그다음은 선생님만 여기서 바꿀 수 있어요.</p>' +
       '<button class="pbtn sm" id="saveA">저장</button></div><p class="small mt">비밀번호는 언제나 학생이 직접 바꿔요. 이름이 비어 있으면 처음 한 번은 학생이 적을 수 있어요.</p></div>' +
       '<div class="sec-title">' + PX.svg("card") + "학생 계정 <span class=\"tag\">" + all.length + "명 · 남 " + cnt.M + " · 여 " + cnt.F + (cnt[""] ? " · 미정 " + cnt[""] : "") + "</span></div>" +
       '<div class="row mb"><button class="pbtn sm white" data-b="all">모두 선택</button><button class="pbtn sm white" data-b="none">선택 해제</button>' +
@@ -225,20 +226,25 @@
     el.innerHTML =
       '<div class="grid2"><div class="pcard sky"><h2>🙋 내 정보</h2>' +
       '<div class="field"><label>캐릭터</label><div class="row">' + ["boy", "girl"].map((a) => '<label class="pick ' + (me.avatar === a ? "on" : "") + '" data-av="' + a + '" style="width:110px">' + PX.svg(a) + "</label>").join("") + "</div></div>" +
-      '<div class="field"><label for="nm">이름</label><input class="pinput" id="nm" maxlength="10" value="' + esc(me.name) + '" ' + (canName ? "" : "disabled") + "></div>" +
-      '<div class="field"><label for="no">번호</label><input class="pinput" id="no" type="number" min="1" max="99" value="' + me.num + '" ' + (st.allowNumChange ? "" : "disabled") + ">" + (st.allowNumChange ? '<div class="hint">번호를 바꾸면 다음부터 새 번호로 들어와요.</div>' : "") + "</div>" +
+      '<div class="field"><label for="nm">이름' + (canName ? (me.name ? "" : " (처음 한 번만 정할 수 있어요)") : " 🔒") + '</label><input class="pinput" id="nm" maxlength="10" value="' + esc(me.name) + '" ' + (canName ? "" : "disabled") + ">" + (canName ? "" : '<div class="hint">바꾸려면 선생님께 말씀드려요.</div>') + "</div>" +
+      '<div class="field"><label>성별' + (me.gender ? " 🔒" : " (처음 한 번만 정할 수 있어요)") + "</label>" + (me.gender ? '<div><span class="tag" style="background:var(--' + (me.gender === "M" ? "sky" : "pink") + ')">' + (me.gender === "M" ? "남" : "여") + '</span> <span class="hint">바꾸려면 선생님께 말씀드려요.</span></div>'
+        : '<div class="row" id="gsel"><button type="button" class="chip" data-g="M">남</button><button type="button" class="chip" data-g="F">여</button></div>') + "</div>" +
+      '<div class="field"><label for="no">번호' + (st.allowNumChange ? "" : " 🔒") + '</label><input class="pinput" id="no" type="number" min="1" max="99" value="' + me.num + '" ' + (st.allowNumChange ? "" : "disabled") + ">" + (st.allowNumChange ? '<div class="hint">번호를 바꾸면 다음부터 새 번호로 들어와요.</div>' : "") + "</div>" +
       '<div class="err" id="e1"></div><button class="pbtn full" id="sv">저장</button></div>' +
       '<div class="pcard pink"><h2>🔑 비밀번호 바꾸기</h2>' +
       '<div class="field"><label for="op">지금 비밀번호</label><input class="pinput" id="op" type="password" maxlength="12" autocomplete="current-password"></div>' +
       '<div class="field"><label for="np">새 비밀번호</label><input class="pinput" id="np" type="password" maxlength="12" autocomplete="new-password"><div class="hint">영어·숫자 4~12자</div></div>' +
       '<div class="field"><label for="np2">새 비밀번호 한 번 더</label><input class="pinput" id="np2" type="password" maxlength="12" autocomplete="new-password"></div>' +
       '<div class="err" id="e2"></div><button class="pbtn pink full" id="pw">바꾸기</button></div></div>';
-    let avatar = me.avatar || "boy";
+    let avatar = me.avatar || "boy", gsel = "";
+    if (C.$("#gsel")) C.$("#gsel").onclick = (e) => { const b = e.target.closest("[data-g]"); if (!b) return; gsel = b.dataset.g; C.$$("#gsel .chip").forEach((x) => x.classList.toggle("on", x === b)); };
     C.$$("[data-av]").forEach((x) => (x.onclick = () => { avatar = x.dataset.av; C.$$("[data-av]").forEach((y) => y.classList.toggle("on", y === x)); }));
     C.$("#sv").onclick = (e) => C.busy(e.target, async () => {
       C.$("#e1").textContent = "";
       try {
-        await C.S("updateProfile", { name: C.$("#nm").value, num: C.$("#no").value, avatar });
+        if (gsel && !(await C.confirm("성별을 '" + (gsel === "M" ? "남" : "여") + "'(으)로 정할까요?\n한 번 정하면 선생님만 바꿀 수 있어요.", "정하기"))) return;
+        if (canName && !me.name && C.$("#nm").value.trim() && !(await C.confirm("이름을 '" + C.$("#nm").value.trim() + "'(으)로 정할까요?\n한 번 정하면 선생님만 바꿀 수 있어요.", "정하기"))) return;
+        await C.S("updateProfile", Object.assign({ name: C.$("#nm").value, num: C.$("#no").value, avatar }, gsel ? { gender: gsel } : {}));
         await ctx.reload();
         C.toast("저장했어요!", "ok");
         ctx.go("");

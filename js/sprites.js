@@ -82,6 +82,10 @@
       "................", "..KKKKKKKKKKKK..", "..KccccccccccK..", "..KcBBBBBBBBcK..", "..KcBLLBBBBBcK..", "..KcBLBBBBBBcK..",
       "..KcBBBBBBBBcK..", "..KcBBBBBBBBcK..", "..KcBBBBBBBBcK..", "..KcBBBBBBBBcK..", "..KcBBBBBBBBcK..", "..KcBBBBBBBBcK..",
       "..KccccccccccK..", "..KccccKKccccK..", "..KKKKKKKKKKKK..", "................"],
+    mic: [
+      "................", "......KKKK......", ".....KccccK.....", "....KcWccccK....", "....KccccccK....", "....KcKcKccK....",
+      "....KccccccK....", "....KcKcKccK....", "..K.KccccccK.K..", "..K..KccccK..K..", "...K..KKKK..K...", "....KK....KK....",
+      "......KKKK......", ".......KK.......", ".....KKKKKK.....", "................"],
   };
 
   const cache = {};
