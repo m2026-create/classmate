@@ -164,7 +164,7 @@ var T = {
   ledger:    [["id","s"],["sid","s"],["amount","n"],["kind","s"],["reason","s"],["ref","s"],["undone","b"],["at","n"]],
   events:    [["id","s"],["title","s"],["desc","s"],["reward","s"],["goal","n"],["perMax","n"],["startAt","n"],["endAt","n"],["status","s"],["createdAt","n"],["closedAt","n"],["postedAt","n"],["postUntil","n"]],
   contribs:  [["id","s"],["eventId","s"],["sid","s"],["amount","n"],["refunded","b"],["at","n"]],
-  music:     [["id","s"],["sid","s"],["name","s"],["title","s"],["url","s"],["videoId","s"],["story","s"],["status","s"],["played","b"],["playedAt","n"],["paid","n"],["createdAt","n"],["note","s"]],
+  music:     [["id","s"],["sid","s"],["name","s"],["title","s"],["url","s"],["videoId","s"],["story","s"],["status","s"],["played","b"],["playedAt","n"],["paid","n"],["createdAt","n"],["note","s"],["minutes","n"]],
   // 1인 1역할 : tool = check(명단 체크) · tasks(할 일 체크) · device(기기 대여)
   roles:     [["id","s"],["name","s"],["icon","s"],["tool","s"],["label","s"],["items","s"],["devices","n"],["slots","n"],["male","n"],["female","n"],["desc","s"],["active","b"],["order","n"],["basePt","n"],["dailyPt","n"],["rule","s"]],
   assigns:   [["roleId","s"],["sid","s"],["at","n"]],
@@ -208,8 +208,9 @@ function doGet() {
    · 캐시는 6시간 지나거나 지워지면 시트에서 다시 읽어요. (시트를 손으로 고쳤다면 설정 → '시트에서 다시 읽기')
    · TV2 : { s: 스키마, k: 캐시 열쇠, n: 다음 번호, v: 전체 버전, t: { 표이름: [버전, 조각 수, 줄 수] } }
    --------------------------------------------------------------------- */
-var SCHEMA_V = "hub-2026-12-03c";
-var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false;
+var SCHEMA_V = "hub-2026-12-03d";
+var BUILD = "2026-12-03f"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
+var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false, _pend = {}, _next = {};
 function cache_() { return CacheService.getScriptCache(); }
 function tvLoad_(fresh) {
   if (_tv && !fresh) return _tv;
@@ -325,6 +326,7 @@ function populate_() {
 }
 // 쓰기 요청 끝 : 바뀐 표를 캐시에 넣고 버전 올리기 (자물쇠 안)
 function commit_() {
+  flush_();
   Object.keys(_dirty).forEach(function (n) { putTable_(n, _cache[n] || readSheet_(n)); });
   Object.keys(_miss).forEach(function (n) { if (_dirty[n] || !_cache[n]) return; var e = _tv.t[n]; if (!e || e[0] === _miss[n]) putTable_(n, _cache[n]); });
   if (Object.keys(_dirty).length) { _tv.v++; props_().setProperty("version", String(_tv.v)); }
@@ -338,20 +340,30 @@ function cacheReset_() { tvLoad_(true); _tv.k = rand_(6); _tv.t = {}; saveTv_();
 function toRow_(name, o) { return T[name].map(function (c) { return cell_(o[c[0]]); }); }
 function insert_(name, objs) {
   if (!objs.length) return;
-  var list = rows_(name), sh = sh_(name), start = sh.getLastRow() + 1;
-  var rng = sh.getRange(start, 1, objs.length, T[name].length);
-  rng.setNumberFormat("@");
-  rng.setValues(objs.map(function (o) { return toRow_(name, o); }));
-  objs.forEach(function (o, i) { o._row = start + i; list.push(o); });
+  var list = rows_(name);
+  if (_next[name] == null) _next[name] = sh_(name).getLastRow() + 1; // (표마다 한 번만 확인)
+  objs.forEach(function (o) { o._row = _next[name]++; list.push(o); pend_(name, o); });
+  if (!_inLock) flush_(); // (자물쇠 밖에서 쓰는 드문 경우는 바로 씀)
   markDirty_(name);
 }
-function save_(name, o) {
-  var rng = sh_(name).getRange(o._row, 1, 1, T[name].length);
-  rng.setNumberFormat("@");
-  rng.setValues([toRow_(name, o)]);
-  markDirty_(name);
+// ⚡ 시트에 쓰기는 요청이 끝날 때 한꺼번에 (여러 줄을 바꿔도 시트에는 몇 번만 씀)
+function save_(name, o) { pend_(name, o); if (!_inLock) flush_(); markDirty_(name); }
+function pend_(name, o) { (_pend[name] = _pend[name] || {})[o._row] = o; }
+function flush_() {
+  Object.keys(_pend).forEach(function (name) {
+    var rows = _pend[name], keys = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; }), sh = sh_(name), w = T[name].length;
+    for (var i = 0; i < keys.length;) {
+      var j = i; while (j + 1 < keys.length && keys[j + 1] === keys[j] + 1) j++;
+      var rng = sh.getRange(keys[i], 1, j - i + 1, w);
+      rng.setNumberFormat("@");
+      rng.setValues(keys.slice(i, j + 1).map(function (r) { return toRow_(name, rows[r]); }));
+      i = j + 1;
+    }
+  });
+  _pend = {}; _next = {};
 }
 function rewrite_(name, list) {
+  delete _pend[name];
   var sh = sh_(name), cols = T[name], last = sh.getLastRow();
   if (last > 1) sh.getRange(2, 1, last - 1, cols.length).clearContent();
   if (list.length) {
@@ -360,6 +372,7 @@ function rewrite_(name, list) {
     rng.setValues(list.map(function (o) { return toRow_(name, o); }));
   }
   list.forEach(function (o, i) { o._row = i + 2; });
+  _next[name] = list.length + 2;
   _cache[name] = list;
   markDirty_(name);
 }
@@ -407,7 +420,7 @@ function bool_(v, d) { return v === undefined || v === null || v === "" ? d : v 
    하나뿐인 창구 : api({action, token, data})
    ===================================================================== */
 function api(req) {
-  _cache = {}; _tv = null; _dirty = {}; _miss = {}; _sh = {}; _inLock = false;
+  _cache = {}; _tv = null; _dirty = {}; _miss = {}; _sh = {}; _inLock = false; _pend = {}; _next = {};
   req = req || {};
   var out = api0_(req);
   populate_();
@@ -448,11 +461,11 @@ function locked_(fn, readOnly) {
   lock.waitLock(25000);
   _inLock = true;
   try {
-    _cache = {}; _dirty = {}; _miss = {}; tvLoad_(true); // 자물쇠 안에서는 항상 최신으로
+    _cache = {}; _dirty = {}; _miss = {}; _pend = {}; _next = {}; tvLoad_(true); // 자물쇠 안에서는 항상 최신으로
     var r = fn();
     commit_();
     return r;
-  } finally { _inLock = false; _dirty = {}; _miss = {}; lock.releaseLock(); }
+  } finally { _inLock = false; _dirty = {}; _miss = {}; _pend = {}; _next = {}; lock.releaseLock(); }
 }
 
 function studentFrom_(token) {
@@ -704,6 +717,8 @@ function settingsPublic_() {
     musicPrice: Math.max(0, int_(st.musicPrice, 5)),
     musicLimit: Math.max(0, int_(st.musicLimit, 0)),
     musicAuto: bool_(st.musicAuto, false),
+    musicPerMin: Math.max(0, int_(st.musicPerMin, 0)),        // 1분당 포인트 (0 = 재생 시간 고르기 안 함)
+    musicMaxMin: Math.max(1, Math.min(10, int_(st.musicMaxMin, 4))), // 학생이 고를 수 있는 최대 분
     musicOpen: bool_(st.musicOpen, true),
     pointName: st.pointName || "포인트"
   };
@@ -757,10 +772,10 @@ function eventView_(e, sid) {
    로그인 전
    ===================================================================== */
 var PUB = {
-  ver: function () { return { v: tvLoad_().v }; }, // 화면들이 '새 소식 있나?'만 가볍게 확인 (숫자 하나)
+  ver: function () { return { v: tvLoad_().v, build: BUILD }; }, // 화면들이 '새 소식 있나?'만 가볍게 확인 (숫자 하나)
   boot: function () {
     var st = settings_();
-    return { className: st.className || "", hasTeacher: !!st.teacherPwHash, pointName: st.pointName || "포인트" };
+    return { className: st.className || "", hasTeacher: !!st.teacherPwHash, pointName: st.pointName || "포인트", build: BUILD };
   },
   studentLogin: function (d) {
     var num = int_(d.num, -1), key = "login:" + num;
@@ -1044,11 +1059,18 @@ var STU = {
     need_(title, "신청곡 제목을 적어 주세요.");
     need_(/^[A-Za-z0-9_-]{11}$/.test(vid), "유튜브 주소를 다시 확인해 주세요.");
     need_(story, "사연을 적어 주세요.");
-    if (st.musicPrice > 0 && balance_(me.id) < st.musicPrice) throw UErr("NOT_ENOUGH", "포인트가 부족해요. (" + st.musicPrice + " 필요)");
+    // 재생 시간 고르기 : 기본 신청비 + (고른 분 × 1분당 포인트)
+    var minutes = 0, cost = st.musicPrice;
+    if (st.musicPerMin > 0) {
+      minutes = int_(d.minutes, 0);
+      need_(minutes >= 1 && minutes <= st.musicMaxMin, "재생 시간을 1~" + st.musicMaxMin + "분 중에서 골라 주세요.");
+      cost = st.musicPrice + minutes * st.musicPerMin;
+    }
+    if (cost > 0 && balance_(me.id) < cost) throw UErr("NOT_ENOUGH", "포인트가 부족해요. (" + cost + " 필요)");
     var id = id_();
-    if (st.musicPrice > 0) addPoints_(me.id, -st.musicPrice, "music", "음악 편지 신청: " + title, id);
+    if (cost > 0) addPoints_(me.id, -cost, "music", "음악 편지 신청: " + title + (minutes ? " (" + minutes + "분)" : ""), id);
     insert_("music", [{ id: id, sid: me.id, name: me.name, title: title, url: str_(d.url, 300), videoId: vid, story: story, status: "pending",
-                        played: false, playedAt: null, paid: st.musicPrice, createdAt: now_() }]);
+                        played: false, playedAt: null, paid: cost, createdAt: now_(), minutes: minutes }]);
     return { message: "💌 편지를 보냈어요! 선생님이 확인하면 뽑기 상자에 들어가요." };
   }
 };
@@ -1190,6 +1212,19 @@ var TEA = {
       done.push(s.num);
     });
     return { count: done.length, short: short };
+  },
+  // 가진 포인트 모두 회수 (고른 학생 또는 모두)
+  pointsTakeAll: function (d) {
+    var reason = str_(d.reason, 40) || "포인트 모두 회수", bal = {}, n = 0, total = 0;
+    rows_("ledger").forEach(function (x) { bal[x.sid] = (bal[x.sid] || 0) + (x.amount || 0); });
+    var ids = d.all ? rows_("students").filter(function (s) { return s.active; }).map(function (s) { return s.id; }) : (d.ids || []).map(String);
+    need_(ids.length, "학생을 골라 주세요.");
+    ids.forEach(function (id) {
+      if (!student_(id) || !(bal[id] > 0)) return;
+      addPoints_(id, -bal[id], "take", reason, "");
+      n++; total += bal[id];
+    });
+    return { count: n, total: total };
   },
   ledgerUndo: function (d) {
     var l = rows_("ledger").filter(function (x) { return x.id === d.id; })[0];
@@ -1566,6 +1601,8 @@ var TEA = {
     if (d.musicOpen != null) setSetting_("musicOpen", d.musicOpen ? "true" : "false");
     if (d.musicLimit != null) setSetting_("musicLimit", String(Math.max(0, Math.min(60, int_(d.musicLimit, 0))))); // 한 곡 최대 재생(분), 0 = 끝까지
     if (d.musicAuto != null) setSetting_("musicAuto", d.musicAuto ? "true" : "false");     // 끝나면 자동으로 다음 뽑기
+    if (d.musicPerMin != null) setSetting_("musicPerMin", String(Math.max(0, Math.min(1000, int_(d.musicPerMin, 0)))));
+    if (d.musicMaxMin != null) setSetting_("musicMaxMin", String(Math.max(1, Math.min(10, int_(d.musicMaxMin, 4)))));
     return true;
   },
   teacherPwChange: function (d) {

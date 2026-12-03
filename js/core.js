@@ -92,6 +92,7 @@
         if (r && r.error) {
           if (r.error === "AUTH_S") { C.setSTok(""); C.onAuthLost && C.onAuthLost("student"); }
           if (r.error === "AUTH_T") { C.setTTok(""); C.onAuthLost && C.onAuthLost("teacher"); }
+          if (r.error === "NO_ACTION") { C.oldServer(); throw new AppError(r.error, "앱스크립트가 예전 버전이라 이 기능을 몰라요. 앱스크립트에서 [배포 → 배포 관리 → 수정 → 새 버전 → 배포]를 해 주세요."); }
           throw new AppError(r.error, r.message);
         }
         if (r && r.state && C.onState) C.onState(r.state);
@@ -183,6 +184,17 @@
     setTimeout(() => t.classList.add("bye"), 3000);
     setTimeout(() => t.remove(), 3400);
   };
+  // 🔧 화면 파일과 앱스크립트가 짝이 맞는지 확인 (앱스크립트를 '새 버전'으로 배포 안 하면 새 기능이 안 돼요)
+  C.BUILD = "2026-12-03f";
+  C.oldServer = () => {
+    if (C.demo || document.getElementById("oldSrv")) return;
+    const d = document.createElement("div");
+    d.id = "oldSrv"; d.className = "old-srv";
+    d.innerHTML = "⚠️ 앱스크립트가 예전 버전이에요. 새 기능(자리 바꾸기·여러 곡 승인 등)이 안 되고 느릴 수 있어요.<br>앱스크립트에 새 Code.gs를 붙여 넣고 <b>배포 → 배포 관리 → ✏️ 수정 → 버전: 새 버전 → 배포</b>를 눌러 주세요. <button type=\"button\">닫기</button>";
+    d.querySelector("button").onclick = () => d.remove();
+    document.body.prepend(d);
+  };
+  C.checkServer = async () => { if (C.demo) return; try { const r = await C.call("ver"); if (!r || r.build !== C.BUILD) C.oldServer(); } catch (e) {} };
   C.err = (e) => C.toast((e && e.message) || "오류가 났어요", "error");
 
   /* ---------- 대화상자 (브라우저 기본 창 대신) ---------- */

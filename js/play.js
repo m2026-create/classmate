@@ -33,20 +33,18 @@
 
   let className = "";
   // ⏱ 한 곡 재생 시간 제한(분, 0 = 끝까지) · 끝나면 자동으로 다음 편지 뽑기 (선생님 설정, 서버에 저장)
-  let limitMin = 0, autoNext = false, countdown = null;
+  let limitMin = 0, autoNext = false, perMin = 0, countdown = null, warnedOld = false;
+  // 재생 설정은 선생님 화면(음악 편지)에서 정해요 — 여기서는 보여 주기만
   function applySettings(st) {
     if (!st) return;
     if (window.__limitTest) st = window.__limitTest;
-    limitMin = Math.max(0, +st.musicLimit || 0); autoNext = !!st.musicAuto;
-    if ($("limitMin") && document.activeElement !== $("limitMin")) $("limitMin").value = limitMin;
-    if ($("autoNext")) $("autoNext").checked = autoNext;
-    if ($("modeInfo")) $("modeInfo").textContent = (limitMin ? "한 곡 " + limitMin + "분까지" : "노래 끝까지") + " · " + (autoNext ? "끝나면 자동으로 다음 뽑기" : "끝나면 선생님이 뽑기");
+    if (st.musicLimit === undefined && !warnedOld) { warnedOld = true; C.oldServer(); } // 앱스크립트가 예전 버전
+    limitMin = Math.max(0, +st.musicLimit || 0); autoNext = !!st.musicAuto; perMin = Math.max(0, +st.musicPerMin || 0);
+    if ($("modeInfo")) $("modeInfo").textContent = "⏱ " + (perMin ? "학생이 고른 시간만큼" + (limitMin ? " (안 고른 곡은 " + limitMin + "분)" : "") : limitMin ? "한 곡 " + limitMin + "분까지" : "노래 끝까지") +
+      " · " + (autoNext ? "끝나면 자동으로 다음 편지 뽑기" : "끝나면 선생님이 뽑기") + "  (바꾸기: 선생님 화면 → 음악 편지)";
   }
-  async function saveSettings() {
-    limitMin = Math.max(0, Math.min(60, parseInt($("limitMin").value, 10) || 0)); autoNext = $("autoNext").checked;
-    applySettings({ musicLimit: limitMin, musicAuto: autoNext });
-    try { await C.T("settingsSave", { musicLimit: limitMin, musicAuto: autoNext }); C.toast("⏱ 재생 설정을 저장했어요", "ok"); } catch (e) { C.err(e); }
-  }
+  // 이 곡의 재생 시간(분) : 학생이 산 시간 → 없으면 선생님이 정한 한 곡 최대
+  const songLimit = () => (current && +current.minutes > 0 ? +current.minutes : limitMin);
   async function startPlay() {
     C.onAuthLost = () => needLogin();
     try { await C.ready(); } catch (e) { return C.err(e); }
@@ -95,7 +93,7 @@
     }, 6000);
   }
   let lastVersion = -1;
-  const MARKUP = "<div id=\"fileWarn\" hidden></div>\n<section class=\"draw-view\" id=\"drawView\">\n  <div class=\"machine\" id=\"machine\"><div class=\"dome\" id=\"dome\"></div><div class=\"body\"><div class=\"label\">MUSIC ♪</div><div class=\"slot\"></div><div class=\"knob\"></div></div></div>\n  <div class=\"pool-count\">뽑기 상자 속 편지 <b id=\"poolCount\">0</b>통</div>\n  <button class=\"pbtn pink lg draw-btn\" id=\"drawBtn\" type=\"button\">두근두근 뽑기! 🎲</button>\n  <div class=\"draw-opts\"><label class=\"check\"><input type=\"checkbox\" id=\"includePlayed\"> 이미 들은 곡도 뽑기 상자에 넣기</label><div class=\"small\" id=\"poolInfo\"></div>\n    <div class=\"limit-opts\"><span>⏱ 한 곡</span><input class=\"pinput sm\" id=\"limitMin\" type=\"number\" min=\"0\" max=\"60\" value=\"0\" style=\"width:70px\"><span>분까지 (0 = 끝까지)</span>\n      <label class=\"check\"><input type=\"checkbox\" id=\"autoNext\"> 끝나면 자동으로 다음 편지 뽑기</label><button class=\"pbtn sm\" id=\"saveLimit\" type=\"button\">저장</button></div>\n    <div class=\"small\" id=\"modeInfo\"></div></div>\n</section>\n<section class=\"play-view\" id=\"playView\" hidden>\n  <article class=\"pcard paper letter-panel\">\n    <div class=\"to\">To. <span data-classname>우리 반</span> 친구들</div>\n    <div class=\"song\" id=\"lpSong\"></div>\n    <div class=\"from\">From. <b id=\"lpName\"></b></div>\n    <div class=\"body\" id=\"lpStory\"></div>\n  </article>\n  <div class=\"player-panel\">\n    <div class=\"player-box\" id=\"playerBox\">\n      <div id=\"player\"></div>\n      <div class=\"ad-cover\" id=\"adCover\">\n        <div class=\"bunny\">@@STAR@@</div>\n        <div class=\"msg\" id=\"adMsg\">노래를 불러오는 중이에요</div>\n        <div class=\"sub\">두근두근 잠시만 기다려요 🎵</div>\n        <div class=\"dots\"><span></span><span></span><span></span></div>\n        <button class=\"pbtn sm white\" id=\"peekBtn\" type=\"button\" title=\"가림막 잠깐 열기 (건너뛰기 버튼 누르기)\" style=\"position:absolute;right:10px;bottom:10px;opacity:.55\">👀</button>\n      </div>\n      <div class=\"peek-bar\" id=\"peekBar\" hidden><button class=\"pbtn sm yellow\" id=\"unpeekBtn\" type=\"button\">🙈</button></div>\n      <div class=\"player-msg\" id=\"playerMsg\" hidden></div>\n    </div>\n    <div class=\"controls\">\n      <button class=\"pbtn green\" id=\"playPauseBtn\" type=\"button\">⏸ 잠깐 멈춤</button>\n      <button class=\"pbtn white\" id=\"restartBtn\" type=\"button\">⏮ 처음부터</button>\n      <div class=\"volume\"><span class=\"ic\" id=\"muteIc\" title=\"소리 끄기/켜기\">🔊</span><input type=\"range\" id=\"volume\" min=\"0\" max=\"100\" step=\"1\" value=\"70\" aria-label=\"볼륨\"><span class=\"val\" id=\"volVal\">70</span></div>\n    </div>\n    <div class=\"controls\">\n      <button class=\"pbtn pink\" id=\"nextBtn\" type=\"button\">🎁 다음 편지 뽑기</button>\n      <button class=\"pbtn navy\" id=\"backBtn\" type=\"button\">📦 뽑기 화면으로</button>\n      <span class=\"tag time-left\" id=\"timeLeft\" hidden></span>\n    </div>\n    <div class=\"pcard lemon ended-banner\" id=\"endedBanner\" hidden>🎉 노래가 끝났어요! 다음 편지를 뽑아 볼까요?</div>\n  </div>\n</section>".replace("@@STAR@@", PX.svg("star"));
+  const MARKUP = "<div id=\"fileWarn\" hidden></div>\n<section class=\"draw-view\" id=\"drawView\">\n  <div class=\"machine\" id=\"machine\"><div class=\"dome\" id=\"dome\"></div><div class=\"body\"><div class=\"label\">MUSIC ♪</div><div class=\"slot\"></div><div class=\"knob\"></div></div></div>\n  <div class=\"pool-count\">뽑기 상자 속 편지 <b id=\"poolCount\">0</b>통</div>\n  <button class=\"pbtn pink lg draw-btn\" id=\"drawBtn\" type=\"button\">두근두근 뽑기! 🎲</button>\n  <div class=\"draw-opts\"><label class=\"check\"><input type=\"checkbox\" id=\"includePlayed\"> 이미 들은 곡도 뽑기 상자에 넣기</label><div class=\"small\" id=\"poolInfo\"></div>\n    <div class=\"small\" id=\"modeInfo\"></div></div>\n</section>\n<section class=\"play-view\" id=\"playView\" hidden>\n  <article class=\"pcard paper letter-panel\">\n    <div class=\"to\">To. <span data-classname>우리 반</span> 친구들</div>\n    <div class=\"song\" id=\"lpSong\"></div>\n    <div class=\"from\">From. <b id=\"lpName\"></b></div>\n    <div class=\"body\" id=\"lpStory\"></div>\n  </article>\n  <div class=\"player-panel\">\n    <div class=\"player-box\" id=\"playerBox\">\n      <div id=\"player\"></div>\n      <div class=\"ad-cover\" id=\"adCover\">\n        <div class=\"bunny\">@@STAR@@</div>\n        <div class=\"msg\" id=\"adMsg\">노래를 불러오는 중이에요</div>\n        <div class=\"sub\">두근두근 잠시만 기다려요 🎵</div>\n        <div class=\"dots\"><span></span><span></span><span></span></div>\n        <button class=\"pbtn sm white\" id=\"peekBtn\" type=\"button\" title=\"가림막 잠깐 열기 (건너뛰기 버튼 누르기)\" style=\"position:absolute;right:10px;bottom:10px;opacity:.55\">👀</button>\n      </div>\n      <div class=\"peek-bar\" id=\"peekBar\" hidden><button class=\"pbtn sm yellow\" id=\"unpeekBtn\" type=\"button\">🙈</button></div>\n      <div class=\"player-msg\" id=\"playerMsg\" hidden></div>\n      <div class=\"time-big\" id=\"timeBig\" hidden></div>\n    </div>\n    <div class=\"controls\">\n      <button class=\"pbtn green\" id=\"playPauseBtn\" type=\"button\">⏸ 잠깐 멈춤</button>\n      <button class=\"pbtn white\" id=\"restartBtn\" type=\"button\">⏮ 처음부터</button>\n      <div class=\"volume\"><span class=\"ic\" id=\"muteIc\" title=\"소리 끄기/켜기\">🔊</span><input type=\"range\" id=\"volume\" min=\"0\" max=\"100\" step=\"1\" value=\"70\" aria-label=\"볼륨\"><span class=\"val\" id=\"volVal\">70</span></div>\n    </div>\n    <div class=\"controls\">\n      <button class=\"pbtn pink\" id=\"nextBtn\" type=\"button\">🎁 다음 편지 뽑기</button>\n      <button class=\"pbtn navy\" id=\"backBtn\" type=\"button\">📦 뽑기 화면으로</button>\n      <span class=\"tag time-left\" id=\"timeLeft\" hidden></span>\n    </div>\n    <div class=\"pcard lemon ended-banner\" id=\"endedBanner\" hidden>🎉 노래가 끝났어요! 다음 편지를 뽑아 볼까요?</div>\n  </div>\n</section>".replace("@@STAR@@", PX.svg("star"));
   const BIND = [];
   function on(id, evt, fn) { BIND.push([id, evt, fn]); }
   function bindControls() { player = null; ytPromise = window.YT && window.YT.Player ? ytPromise : null; BIND.forEach((b) => $(b[0]).addEventListener(b[1], b[2])); }
@@ -188,7 +186,6 @@
     showPlayView(pick);
   }
 
-  on("saveLimit", "click", saveSettings);
   on("drawBtn", "click", draw);
   on("nextBtn", "click", draw);
   on("backBtn", "click", () => {
@@ -363,7 +360,7 @@
     if (why === "limit") { guard.limitHit = true; try { player.pauseVideo(); } catch (e) {} guard.userPaused = true; }
     uncover(true);
     $("playPauseBtn").textContent = why === "limit" ? "▶ 이어 듣기" : "▶ 다시 듣기";
-    const head = why === "limit" ? "⏱ " + limitMin + "분이 지나서 노래를 멈췄어요." : "🎉 노래가 끝났어요!";
+    const head = why === "limit" ? "⏱ " + songLimit() + "분이 다 돼서 노래를 멈췄어요." : "🎉 노래가 끝났어요!";
     const left = getPool().length;
     const b = $("endedBanner");
     b.hidden = false;
@@ -483,13 +480,21 @@
     if (guard.covered) updateCoverMsg();
     guard.lastTime = t;
     // ⏱ 재생 시간 제한 (광고 시간은 빼고, 노래 위치로 계산)
-    const lim = limitMin * 60, tl = $("timeLeft");
-    if (lim > 0 && !foreign) {
+    const lim = songLimit() * 60, tl = $("timeLeft"), big = $("timeBig");
+    let dur = 0; try { dur = player.getDuration ? player.getDuration() || 0 : 0; } catch (e) {}
+    const mmss = (x) => Math.floor(x / 60) + ":" + String(x % 60).padStart(2, "0");
+    const show = (txt, warn) => { [tl, big].forEach((x) => { if (x) { x.hidden = !txt; x.textContent = txt || ""; x.classList.toggle("warn", !!warn); } }); };
+    if (foreign || guard.errored) show("");
+    else if (lim > 0 && (!dur || lim < dur - 1)) {
       if (guard.limitHit && t < lim - 2) { guard.limitHit = false; guard.ended = false; } // 처음부터 다시 들으면 다시 재기
       const rest = Math.max(0, Math.ceil(lim - t));
-      if (tl) { tl.hidden = false; tl.textContent = "⏱ 남은 시간 " + Math.floor(rest / 60) + ":" + String(rest % 60).padStart(2, "0"); }
+      show("⏱ 남은 시간 " + mmss(rest) + (autoNext ? " → 자동 다음" : ""), rest <= 10);
       if (t >= lim && st === 1 && !guard.limitHit) finishSong("limit");
-    } else if (tl) tl.hidden = true;
+    } else if (dur > 0) {
+      // 제한이 없거나 노래가 더 짧으면 : 노래 남은 시간
+      const rest = Math.max(0, Math.ceil(dur - t));
+      show("🎵 남은 시간 " + mmss(rest) + (autoNext ? " → 자동 다음" : ""), rest <= 10);
+    } else show("");
   }
   window._playGuard = guard; // (테스트용)
   window._playApply = (st) => { window.__limitTest = st; applySettings(st); }; // (테스트용 : 6분 대신 몇 초로)
