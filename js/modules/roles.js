@@ -31,7 +31,7 @@
     const slots = act.reduce((n, r) => n + r.slots, 0);
     el.innerHTML =
       (D.phase === "apply" ? '<div class="pcard lemon mb row"><span class="grow">📢 지금은 학생들의 역할 지원을 받는 중이에요. 배정은 <b>역할 배정</b> 화면에서 해요.</span><a class="pbtn sm" href="#roleterm">역할 배정으로</a></div>' : "") +
-      '<div class="row mb"><button class="pbtn white md" id="daily">📅 날짜별 수행 기록</button><button class="pbtn white md" id="rand"' + (D.phase === "apply" ? " disabled" : "") + '>🎲 바로 무작위 배정</button><button class="pbtn white md" id="add">➕ 역할 만들기</button>' +
+      '<div class="row mb"><button class="pbtn white md" id="daily">📅 날짜별 수행 기록</button><button class="pbtn white md" id="signs">✍️ 검사 기록</button><button class="pbtn white md" id="rand"' + (D.phase === "apply" ? " disabled" : "") + '>🎲 바로 무작위 배정</button><button class="pbtn white md" id="add">➕ 역할 만들기</button>' +
       (roles.length ? '<button class="pbtn white md" id="clr">배정 모두 비우기</button>' : '<button class="pbtn yellow md" id="seed">기본 역할 5개 넣기</button>') + "</div>" +
       '<div class="pcard paper mb"><div>역할 자리 <b>' + slots + "</b>개 · 학생 <b>" + st.length + "</b>명 (남 " + st.filter((s) => s.gender === "M").length + " · 여 " + st.filter((s) => s.gender === "F").length +
       (st.some((s) => !s.gender) ? " · 성별 미정 " + st.filter((s) => !s.gender).length : "") + ")" + (slots < st.length ? " · 역할 없는 학생 " + (st.length - slots) + "명" : "") + "</div>" +
@@ -50,6 +50,7 @@
       }).join("") || '<div class="empty" style="grid-column:1/-1">' + PX.svg("star") + "아직 역할이 없어요.</div>") + "</div>";
     C.$("#add").onclick = () => edit(ctx, null);
     C.$("#daily").onclick = () => daily(ctx);
+    C.$("#signs").onclick = () => signBoard(ctx);
     if (C.$("#seed")) C.$("#seed").onclick = (e) => ctx.act(e.target, "rolesSeed", {}, (r) => "역할 " + r.added + "개를 넣었어요");
     if (C.$("#clr")) C.$("#clr").onclick = async (e) => { const b = e.target; if (await C.confirm("모든 역할 배정을 비울까요?", "비우기", true)) ctx.act(b, "assignClear", {}, "비웠어요"); };
     C.$("#rand").onclick = async (e) => {
@@ -79,12 +80,24 @@
       '<div class="field"><label>하는 일 (학생에게 보여요)</label><input class="pinput" name="desc" maxlength="60" value="' + esc(r.desc) + '"></div>' +
       '<div class="field" data-for="check tasks"><label>명단 체크 이름 (예: 우유, 과제, 배식 받은 친구)</label><input class="pinput" name="label" maxlength="10" value="' + esc(r.label || "") + '" placeholder="예) 우유, 과제"></div>' +
       '<div class="field" data-for="tasks"><label>할 일 목록 (한 줄에 하나씩)</label><textarea class="pinput" name="items" style="min-height:96px">' + esc((r.items || []).join("\n")) + "</textarea></div>" +
+      '<div class="field"><label>✍️ 선생님께 검사받는 때 (학생 화면에 안내 · 비우면 아무 때나)</label><input class="pinput" name="signWhen" maxlength="12" value="' + esc(r.id ? r.signWhen || "" : "") + '" placeholder="예) 오후, 점심시간 끝나고"></div>' +
+      '<div class="field" data-for="check tasks"><label>👥 명단 체크 대상 (누를 친구만 남겨요 · 모두 고르면 반 전체)</label><div class="row small"><button type="button" class="pbtn sm white" data-ro="1">모두</button><button type="button" class="pbtn sm white" data-ro="0">해제</button><span id="roN"></span></div>' +
+      '<div class="pick-grid mt" id="roG" style="max-height:220px;overflow:auto">' + ctx.students().map((s) => '<div class="pick rpick ' + (!(r.roster || []).length || r.roster.indexOf(s.id) >= 0 ? "on" : "") + '" data-id="' + esc(s.id) + '"><div class="n">' + s.num + '번</div><div class="p">' + esc(s.name || "") + "</div></div>").join("") + "</div></div>" +
       '<div class="field" data-for="device"><label>기기 수 (1번부터)</label><input class="pinput" name="devices" type="number" min="1" max="60" value="' + (r.devices || 28) + '"></div>' +
       '<label class="check"><input type="checkbox" name="active" ' + (r.active !== false ? "checked" : "") + "> 사용하기</label>" +
       '<div class="row mt">' + (r.id ? '<button class="pbtn sm red" data-close="del">역할 삭제</button>' : "") + '<span class="grow"></span><button class="pbtn white md" data-close="no">취소</button><button class="pbtn md" data-close="ok">저장</button></div>', {
       wide: true,
-      collect: (ov) => { const o = {}; C.$$("[name]", ov).forEach((x) => (o[x.name] = x.type === "checkbox" ? x.checked : x.value)); return o; },
+      collect: (ov) => {
+        const o = {}; C.$$("[name]", ov).forEach((x) => (o[x.name] = x.type === "checkbox" ? x.checked : x.value));
+        const all = C.$$(".rpick", ov), on = all.filter((p) => p.classList.contains("on")).map((p) => p.dataset.id);
+        o.roster = on.length === all.length ? [] : on; // (모두면 반 전체 → 새로 온 친구도 자동으로)
+        return o;
+      },
       onOpen: (ov, close) => {
+        const roN = () => { const n = C.$$(".rpick.on", ov).length, a = C.$$(".rpick", ov).length; ov.querySelector("#roN").textContent = n === a ? "반 전체 " + a + "명" : n + " / " + a + "명"; };
+        ov.querySelector("#roG").onclick = (e) => { const p = e.target.closest(".rpick"); if (p) { p.classList.toggle("on"); roN(); } };
+        C.$$("[data-ro]", ov).forEach((b) => (b.onclick = () => { C.$$(".rpick", ov).forEach((p) => p.classList.toggle("on", b.dataset.ro === "1")); roN(); }));
+        roN();
         const sync = () => { const t = ov.querySelector("[name=tool]").value; C.$$("[data-for]", ov).forEach((f) => (f.hidden = f.dataset.for.split(" ").indexOf(t) < 0)); };
         ov.querySelector("[name=tool]").onchange = sync; sync();
         const del = ov.querySelector('[data-close="del"]');
@@ -125,7 +138,7 @@
   async function logs(ctx, r) {
     await ctx.refresh(); // 학생들이 방금 저장한 기록까지 보이게
     r = ctx.D.roles.find((x) => x.id === r.id) || r;
-    const L = ctx.D.roleLogs.filter((l) => l.roleId === r.id && l.kind !== "done").sort((a, b) => b.at - a.at);
+    const L = ctx.D.roleLogs.filter((l) => l.roleId === r.id && l.kind !== "done" && l.kind !== "sign").sort((a, b) => b.at - a.at);
     let body = "";
     if (r.tool === "check") {
       const byDate = {};
@@ -150,6 +163,48 @@
     C.modal("<h3>" + esc(r.name) + " 기록</h3>" + body + '<div class="row end mt"><button class="pbtn md" data-close="ok">닫기</button></div>', { wide: true });
   }
 
+  // ✍️ 검사 기록 : 역할 기간 동안 날마다 선생님 검사를 받았는지 (평가 참고용)
+  async function signBoard(ctx, mode) {
+    await ctx.refresh();
+    const D = ctx.D, roles = D.roles.filter((r) => r.active).sort((a, b) => a.order - b.order);
+    const term = (D.terms || []).filter((t) => t.status !== "done").sort((a, b) => b.createdAt - a.createdAt)[0] || (D.terms || []).slice().sort((a, b) => b.createdAt - a.createdAt)[0];
+    const today = C.today ? C.today() : new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const useTerm = mode !== "2w" && term && term.startDate;
+    const from = useTerm ? term.startDate : new Date(Date.now() + 9 * 3600e3 - 13 * 864e5).toISOString().slice(0, 10);
+    const to = useTerm && term.status === "done" && term.closedAt ? new Date(term.closedAt + 9 * 3600e3).toISOString().slice(0, 10) : today;
+    const L = D.roleLogs.filter((l) => l.date >= from && l.date <= to);
+    // 날짜 : 평일 + 기록이 있는 날
+    const dset = new Set(L.map((l) => l.date));
+    for (let t = new Date(from + "T12:00:00Z"); t.toISOString().slice(0, 10) <= to; t = new Date(t.getTime() + 864e5)) { const w = t.getUTCDay(); if (w > 0 && w < 6) dset.add(t.toISOString().slice(0, 10)); }
+    const dates = Array.from(dset).sort().slice(-25);
+    const signed = (rid, d) => L.find((l) => l.kind === "sign" && l.roleId === rid && l.date === d);
+    const worked = (rid, d) => L.some((l) => l.roleId === rid && l.date === d && l.kind !== "sign");
+    const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+    const bar = (p) => '<span style="display:inline-block;width:60px;height:10px;border:2px solid #4a3216;vertical-align:middle;background:linear-gradient(90deg,#7cc576 ' + p + '%,#fff ' + p + '%)"></span> ' + p + "%";
+    const wd = (d) => d.slice(5).replace("-", "/") + "<br>" + "일월화수목금토"[new Date(d + "T12:00:00Z").getUTCDay()];
+    const mem = (rid) => D.assigns.filter((a) => a.roleId === rid).map((a) => ctx.stu(a.sid)).filter(Boolean);
+    const roleRows = roles.map((r) => {
+      const n = dates.filter((d) => signed(r.id, d)).length;
+      return "<tr><td><b>" + esc(r.name) + '</b><div class="small">' + mem(r.id).map((s) => s.num + " " + esc(s.name || "")).join(", ") + (r.signWhen ? " · 📌" + esc(r.signWhen) : "") + "</div></td>" +
+        dates.map((d) => { const sg = signed(r.id, d); return sg ? '<td class="center plus" title="' + C.fmt(sg.at) + " · " + esc(ctx.sName(sg.sid)) + '">✍️</td>' : worked(r.id, d) ? '<td class="center" title="기록은 있지만 검사 안 받음">📝</td>' : '<td class="center muted">·</td>'; }).join("") +
+        '<td class="num"><b>' + n + "</b>/" + dates.length + "</td></tr>";
+    }).join("");
+    // 학생별 : 역할 검사(그 역할 모두에게) · 내가 완료 누른 날
+    const stuRows = D.assigns.slice().sort((a, b) => ((ctx.stu(a.sid) || {}).num || 0) - ((ctx.stu(b.sid) || {}).num || 0)).map((a) => {
+      const r = D.roles.find((x) => x.id === a.roleId); if (!r || !ctx.stu(a.sid)) return "";
+      const sg = dates.filter((d) => signed(r.id, d)).length, mine = dates.filter((d) => signed(r.id, d) && signed(r.id, d).sid === a.sid).length;
+      const dn = new Set(L.filter((l) => l.kind === "done" && l.sid === a.sid && l.roleId === r.id).map((l) => l.date)).size;
+      return "<tr><td>" + esc(ctx.sName(a.sid)) + "</td><td>" + esc(r.name) + '</td><td>' + bar(pct(sg, dates.length)) + ' <span class="small">(' + sg + "일 · 직접 " + mine + '번)</span></td><td class="num">' + dn + "일</td></tr>";
+    }).join("");
+    const v = await C.modal('<h3>✍️ 선생님 검사 기록</h3><div class="row mb"><span class="grow small">' + (useTerm ? "📌 " + esc(term.title) + " (" + from.slice(5).replace("-", "/") + " ~ " + to.slice(5).replace("-", "/") + ")" : "최근 2주 (" + from.slice(5).replace("-", "/") + " ~ " + to.slice(5).replace("-", "/") + ")") +
+      ' · ✍️ 검사 받음 · 📝 기록만 있음 · · 없음</span>' + (term ? '<button class="pbtn sm white" data-mode="' + (useTerm ? "2w" : "term") + '">' + (useTerm ? "최근 2주 보기" : "역할 기간으로 보기") + "</button>" : "") + "</div>" +
+      (roles.length ? '<div class="scroll" style="max-height:38vh;overflow:auto"><table class="ptable"><thead><tr><th>역할</th>' + dates.map((d) => '<th class="center small">' + wd(d) + "</th>").join("") + '<th class="num">검사</th></tr></thead><tbody>' + roleRows + "</tbody></table></div>" : '<div class="empty">역할이 없어요.</div>') +
+      '<h3 class="mt">👤 학생별 (평가 참고)</h3><div class="scroll" style="max-height:30vh;overflow:auto"><table class="ptable"><thead><tr><th>학생</th><th>역할</th><th>검사 받은 날</th><th class="num">완료 누른 날</th></tr></thead><tbody>' +
+      (stuRows || '<tr><td colspan="4" class="muted center">배정된 학생이 없어요</td></tr>') + "</tbody></table></div>" +
+      '<div class="row end mt"><button class="pbtn md" data-close="no">닫기</button></div>', {
+      wide: true, onOpen: (ov, close) => ov.addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) close({ mode: b.dataset.mode }); }) });
+    if (v && v.mode) signBoard(ctx, v.mode);
+  }
   // 📅 날짜별 수행 기록 : 매일 새로 시작하고, 그날 마지막 기록이 남아요
   async function daily(ctx, pick) {
     await ctx.refresh();
@@ -157,9 +212,9 @@
     const logs = D.roleLogs;
     const dates = Array.from(new Set(logs.map((l) => l.date))).sort().reverse().slice(0, 60);
     const cell = (d, r) => {
-      const L = logs.filter((l) => l.date === d && l.roleId === r.id), done = L.filter((l) => l.kind === "done");
+      const L = logs.filter((l) => l.date === d && l.roleId === r.id), done = L.filter((l) => l.kind === "done"), sg = L.some((l) => l.kind === "sign");
       if (!L.length) return '<td class="muted center">-</td>';
-      return '<td class="center"><button class="chip" data-d="' + d + '" data-r="' + esc(r.id) + '">' + (done.length ? "✅ " + done.length + "명 완료" : "📝 기록") + "</button></td>";
+      return '<td class="center"><button class="chip" data-d="' + d + '" data-r="' + esc(r.id) + '">' + (sg ? "✍️ " : "") + (done.length ? "✅ " + done.length + "명 완료" : "📝 기록") + "</button></td>";
     };
     const v = await C.modal('<h3>📅 날짜별 수행 기록</h3><p class="small">학생 역할 화면은 매일 새로 시작해요. 날짜를 눌러 그날 기록을 봐요.</p>' + (dates.length ? '<div class="scroll" style="max-height:60vh;overflow:auto"><table class="ptable"><thead><tr><th>날짜</th>' + roles.map((r) => "<th>" + esc(r.name) + "</th>").join("") + "</tr></thead><tbody>" +
       dates.map((d) => "<tr><td>" + d.slice(5).replace("-", "/") + " (" + "일월화수목금토"[new Date(d + "T12:00:00Z").getUTCDay()] + ")</td>" + roles.map((r) => cell(d, r)).join("") + "</tr>").join("") + "</tbody></table></div>" : '<div class="empty">아직 기록이 없어요.</div>') +
@@ -172,10 +227,10 @@
   async function dayDetail(ctx, date, roleId) {
     const D = ctx.D, r = D.roles.find((x) => x.id === roleId);
     const L = D.roleLogs.filter((l) => l.date === date && l.roleId === roleId).sort((a, b) => a.at - b.at);
-    const done = L.filter((l) => l.kind === "done"), data = L.filter((l) => l.kind !== "done");
+    const done = L.filter((l) => l.kind === "done"), data = L.filter((l) => l.kind !== "done" && l.kind !== "sign"), sg = L.find((l) => l.kind === "sign");
     const last = data.length ? JSON.parse(data[data.length - 1].data || "{}") : null;
     const names = (ids) => (ids || []).map((id) => '<span class="tag">' + esc(ctx.sName(id)) + "</span>").join(" ") || '<span class="muted">없음</span>';
-    let body = '<h3>✅ 완료한 학생</h3><div class="row">' + (done.map((l) => '<span class="tag ok">' + esc(ctx.sName(l.sid)) + " · " + C.fmt(l.at).split(" ")[1] + (JSON.parse(l.data || "{}").pts ? " · +" + JSON.parse(l.data).pts : "") + "</span>").join("") || '<span class="muted">없음</span>') + "</div>";
+    let body = '<div class="pcard ' + (sg ? "mint" : "pink") + ' mb">' + (sg ? "✍️ 선생님 검사 완료 · " + C.fmt(sg.at).split(" ")[1] + " (" + esc(ctx.sName(sg.sid)) + ")" : "✍️ 선생님 검사를 받지 않았어요") + "</div>" + '<h3>✅ 완료한 학생</h3><div class="row">' + (done.map((l) => '<span class="tag ok">' + esc(ctx.sName(l.sid)) + " · " + C.fmt(l.at).split(" ")[1] + (JSON.parse(l.data || "{}").pts ? " · +" + JSON.parse(l.data).pts : "") + "</span>").join("") || '<span class="muted">없음</span>') + "</div>";
     if (r.tool === "check" && last) body += "<h3 class=\"mt\">✔ " + esc(last.label || r.label) + " O (" + (last.checked || []).length + '명)</h3><div class="row">' + names(last.checked) + '</div><h3 class="mt">X (' + (last.unchecked || []).length + '명)</h3><div class="row">' + names(last.unchecked) + "</div>";
     if (r.tool === "tasks" && last) body += '<h3 class="mt">📋 할 일</h3><div class="row">' + (last.items || []).map((t, i) => '<span class="tag ' + ((last.done || []).indexOf(i) >= 0 ? "ok" : "gray") + '">' + ((last.done || []).indexOf(i) >= 0 ? "✔ " : "✗ ") + esc(t) + "</span>").join("") + "</div>" +
       '<h3 class="mt">👥 ' + esc(last.label || "확인한 친구") + " (" + (last.checked || []).length + '명)</h3><div class="row">' + names(last.checked) + "</div>";
@@ -243,7 +298,12 @@
   };
   // 아래 버튼 : 저장 / 오늘 역할 완료하기
   const footer = (d, saveBtn) => '<div class="row mt" style="justify-content:flex-end">' + (saveBtn ? '<button class="pbtn white lg" id="save">💾 저장</button>' : "") +
-    (d.doneMe ? '<span class="tag ok" style="font-size:15px;padding:10px 14px">🎉 오늘 역할 완료!</span>' : '<button class="pbtn green lg" id="done">✅ 오늘 역할 완료하기' + (d.role.dailyPt ? " (+" + d.role.dailyPt + ")" : "") + "</button>") + "</div>";
+    (d.doneMe ? '<span class="tag ok" style="font-size:15px;padding:10px 14px">🎉 오늘 역할 완료!</span>' : '<button class="pbtn green lg" id="done">✅ 오늘 역할 완료하기' + (d.role.dailyPt ? " (+" + d.role.dailyPt + ")" : "") + "</button>") + "</div>" + signBox(d);
+  // ✍️ 선생님께 검사받기 (하루 한 번, 선생님 비밀번호로 서명)
+  const signBox = (d) => '<div class="pcard ' + (d.sign ? "mint" : "sky") + ' mt row" id="signBox">' +
+    (d.sign ? '<b class="grow">✍️ 오늘 선생님 검사 완료!</b><span class="tag ok">' + C.fmt(d.sign.at).split(" ")[1] + (d.sign.by ? " · " + esc(d.sign.by) : "") + "</span>"
+      : '<span class="grow"><b>✍️ 선생님께 검사받기</b><br><span class="small">' + (d.role.signWhen ? "📌 " + esc(d.role.signWhen) + "에 " : "오늘 할 일을 마치면 ") + "선생님께 보여 드리고 서명을 받아요.</span></span>" +
+        '<button class="pbtn yellow lg" id="signBtn">✍️ 검사받기</button>') + "</div>";
 
   async function loadTool(el, ctx, r) {
     el.innerHTML = '<div class="empty">불러오는 중… ⏳</div>';
@@ -306,6 +366,16 @@
         try { const res = await call(el, ctx, r, "roleSave", { no: dev.no, holder }); C.toast("📱 " + res.message, "ok"); loadTool(el, ctx, r); } catch (x) { C.err(x); }
       };
     }
+    // ✍️ 검사받기 : 선생님이 이 기기에서 선생님 비밀번호를 눌러 서명
+    if (C.$("#signBtn")) C.$("#signBtn").onclick = async () => {
+      const v = await C.modal('<h3>✍️ 선생님 서명</h3><p>' + esc(R.name) + " 오늘 수행을 확인했어요.</p>" +
+        '<div class="field"><label>선생님 비밀번호</label><input class="pinput big-pin" name="pw" type="password" autocomplete="off"></div><div class="err" id="sgE"></div>' +
+        '<div class="row end mt"><button class="pbtn white md" data-close="no">취소</button><button class="pbtn md" data-close="ok">서명하기</button></div>',
+        { collect: (ov) => ({ pw: ov.querySelector("[name=pw]").value }), onOpen: (ov) => setTimeout(() => ov.querySelector("[name=pw]").focus(), 50) });
+      if (!v || !v.pw) return;
+      try { const res = await call(el, ctx, r, "roleSign", { pw: v.pw }); C.toast(res.message, "ok"); loadTool(el, ctx, r); }
+      catch (x) { C.toast(x.message, "error"); }
+    };
   }
 
   Hub.register({

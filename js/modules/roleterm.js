@@ -127,13 +127,14 @@
       const r = D.roles.find((x) => x.id === a.roleId) || {};
       const m = D.marks.find((x) => x.sid === a.sid && x.roleId === a.roleId) || {};
       const done = t ? new Set(D.roleLogs.filter((l) => l.kind === "done" && l.termId === t.id && l.sid === a.sid).map((l) => l.date)).size : 0;
-      return { a, r, m, done };
+      const signs = t ? new Set(D.roleLogs.filter((l) => l.kind === "sign" && l.termId === t.id && l.roleId === a.roleId).map((l) => l.date)).size : 0;
+      return { a, r, m, done, signs };
     });
     const btns = '<span class="mk-pick">' + MK.map((k) => '<button type="button" class="mkb" data-v="' + k[0] + '" title="' + k[2] + '">' + k[1] + "</button>").join("") + "</span>";
     return C.modal("<h3>🏁 " + title + '</h3><p class="small">학생마다 이번 역할을 평가해요. 아이콘을 다시 누르면 지워져요. 역할을 하지 않은 학생은 기본 ' + pt + "를 0으로 바꿔요.</p>" +
       '<div class="row small mb">' + MK.map((k) => "<span>" + k[1] + " " + k[2] + "</span>").join(" · ") + "</div>" +
-      '<div class="scroll" style="max-height:56vh;overflow:auto"><table class="ptable"><thead><tr><th>학생</th><th>역할</th><th class="num">완료한 날</th><th>지금까지</th><th>평가</th><th>기본 ' + pt + "</th></tr></thead><tbody>" +
-      rows.map((x) => '<tr data-sid="' + esc(x.a.sid) + '"><td>' + esc(ctx.sName(x.a.sid)) + "</td><td>" + esc(x.r.name || "") + '</td><td class="num">' + x.done + '</td><td style="font-size:18px">' + (markIcon(x.m) || '<span class="muted small">-</span>') + "</td><td>" + btns +
+      '<div class="scroll" style="max-height:56vh;overflow:auto"><table class="ptable"><thead><tr><th>학생</th><th>역할</th><th class="num">완료한 날</th><th class="num">✍️ 검사</th><th>지금까지</th><th>평가</th><th>기본 ' + pt + "</th></tr></thead><tbody>" +
+      rows.map((x) => '<tr data-sid="' + esc(x.a.sid) + '"><td>' + esc(ctx.sName(x.a.sid)) + "</td><td>" + esc(x.r.name || "") + '</td><td class="num">' + x.done + '</td><td class="num">' + x.signs + '</td><td style="font-size:18px">' + (markIcon(x.m) || '<span class="muted small">-</span>') + "</td><td>" + btns +
         '</td><td><input class="pinput sm bp" type="number" min="0" max="999" value="' + (x.r.basePt || 0) + '" style="width:80px"></td></tr>').join("") +
       '</tbody></table></div><p class="small">평가는 다음 역할 배정에서 그 역할에 지원했을 때 확률에 반영돼요.</p><div class="row end mt"><button class="pbtn white md" data-close="no">취소</button><button class="pbtn green md" data-close="ok">' + ok + "</button></div>", {
       wide: true,

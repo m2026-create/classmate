@@ -41,7 +41,7 @@
     if (st.musicLimit === undefined && !warnedOld) { warnedOld = true; C.oldServer(); } // 앱스크립트가 예전 버전
     limitMin = Math.max(0, +st.musicLimit || 0); autoNext = !!st.musicAuto; perMin = Math.max(0, +st.musicPerMin || 0);
     if ($("modeInfo")) $("modeInfo").textContent = "⏱ " + (perMin ? "학생이 고른 시간만큼" + (limitMin ? " (안 고른 곡은 " + limitMin + "분)" : "") : limitMin ? "한 곡 " + limitMin + "분까지" : "노래 끝까지") +
-      " · " + (autoNext ? "끝나면 자동으로 다음 편지 뽑기" : "끝나면 선생님이 뽑기") + "  (바꾸기: 선생님 화면 → 음악 편지)";
+      " · " + (autoNext ? "끝나면 자동으로 다음 편지 뽑기" : "끝나면 선생님이 뽑기") + "  (설정: 음악 편지 관리)";
   }
   // 이 곡의 재생 시간(분) : 학생이 산 시간 → 없으면 선생님이 정한 한 곡 최대
   const songLimit = () => (current && +current.minutes > 0 ? +current.minutes : limitMin);

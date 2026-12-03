@@ -166,7 +166,7 @@ var T = {
   contribs:  [["id","s"],["eventId","s"],["sid","s"],["amount","n"],["refunded","b"],["at","n"]],
   music:     [["id","s"],["sid","s"],["name","s"],["title","s"],["url","s"],["videoId","s"],["story","s"],["status","s"],["played","b"],["playedAt","n"],["paid","n"],["createdAt","n"],["note","s"],["minutes","n"]],
   // 1인 1역할 : tool = check(명단 체크) · tasks(할 일 체크) · device(기기 대여)
-  roles:     [["id","s"],["name","s"],["icon","s"],["tool","s"],["label","s"],["items","s"],["devices","n"],["slots","n"],["male","n"],["female","n"],["desc","s"],["active","b"],["order","n"],["basePt","n"],["dailyPt","n"],["rule","s"]],
+  roles:     [["id","s"],["name","s"],["icon","s"],["tool","s"],["label","s"],["items","s"],["devices","n"],["slots","n"],["male","n"],["female","n"],["desc","s"],["active","b"],["order","n"],["basePt","n"],["dailyPt","n"],["rule","s"],["roster","s"],["signWhen","s"]],
   assigns:   [["roleId","s"],["sid","s"],["at","n"]],
   roleLogs:  [["id","s"],["roleId","s"],["sid","s"],["date","s"],["kind","s"],["data","s"],["at","n"],["termId","s"]],
   devices:   [["roleId","s"],["no","n"],["holder","s"],["at","n"]],
@@ -208,8 +208,8 @@ function doGet() {
    · 캐시는 6시간 지나거나 지워지면 시트에서 다시 읽어요. (시트를 손으로 고쳤다면 설정 → '시트에서 다시 읽기')
    · TV2 : { s: 스키마, k: 캐시 열쇠, n: 다음 번호, v: 전체 버전, t: { 표이름: [버전, 조각 수, 줄 수] } }
    --------------------------------------------------------------------- */
-var SCHEMA_V = "hub-2026-12-03d";
-var BUILD = "2026-12-03g"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
+var SCHEMA_V = "hub-2026-12-03e";
+var BUILD = "2026-12-03h"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
 var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false, _pend = {}, _next = {};
 function cache_() { return CacheService.getScriptCache(); }
 function tvLoad_(fresh) {
@@ -492,7 +492,11 @@ function dayStr_(ts) {
 }
 function role_(id) { return rows_("roles").filter(function (r) { return r.id === id; })[0]; }
 function roleItems_(r) { try { return JSON.parse(r.items || "[]"); } catch (e) { return []; } }
-function roleView_(r) { var o = clean_(r); o.items = roleItems_(r); return o; }
+function roleView_(r) { var o = clean_(r); o.items = roleItems_(r); o.roster = roleRoster_(r); o.signWhen = signWhen_(r); return o; }
+// 명단 체크 대상 (비어 있으면 반 전체)
+function roleRoster_(r) { try { var a = JSON.parse(r.roster || "[]"); return Array.isArray(a) ? a.map(String) : []; } catch (e) { return []; } }
+// 선생님께 검사받는 때 (기기 대여는 기본 '오후')
+function signWhen_(r) { return r.signWhen || (r.tool === "device" ? "오후" : ""); }
 function myRoleIds_(sid) {
   return rows_("assigns").filter(function (a) { return a.sid === sid; }).map(function (a) { return a.roleId; })
     .filter(function (id) { var r = role_(id); return r && r.active; });
@@ -819,7 +823,7 @@ var PUB = {
 /* =====================================================================
    학생 기능
    ===================================================================== */
-var STU_WRITE = { updateProfile: 1, changePw: 1, contribute: 1, musicRequest: 1, roleSave: 1, roleApply: 1, notesRead: 1, seatPick: 1, seatUnpick: 1 };
+var STU_WRITE = { roleSign: 1, updateProfile: 1, changePw: 1, contribute: 1, musicRequest: 1, roleSave: 1, roleApply: 1, notesRead: 1, seatPick: 1, seatUnpick: 1 };
 var STU = {
   me: function (me) {
     var now = now_();
@@ -855,12 +859,12 @@ var STU = {
     return { rtok: roleToken_(me, d.roleId, exp), exp: exp };
   },
   roleData: function (me, d) {
-    var r = roleGate_(me, d.roleId, d.rtok), today = dayStr_();
-    var roster = rows_("students").filter(function (s) { return s.active; }).sort(function (a, b) { return a.num - b.num; })
+    var r = roleGate_(me, d.roleId, d.rtok), today = dayStr_(), only = roleRoster_(r);
+    var roster = rows_("students").filter(function (s) { return s.active && (!only.length || r.tool === "device" || only.indexOf(s.id) >= 0); }).sort(function (a, b) { return a.num - b.num; })
       .map(function (s) { return { id: s.id, num: s.num, name: s.name, gender: s.gender || "" }; });
     var logs = rows_("roleLogs").filter(function (l) { return l.roleId === r.id && l.date === today; }).sort(function (a, b) { return b.at - a.at; });
     var last = null;
-    var data = logs.filter(function (l) { return l.kind !== "done"; });
+    var data = logs.filter(function (l) { return l.kind !== "done" && l.kind !== "sign"; });
     last = data[0] ? JSON.parse(data[0].data || "{}") : null;
     var done = logs.filter(function (l) { return l.kind === "done"; });
     var st = {};
@@ -868,16 +872,19 @@ var STU = {
     var out = { role: roleView_(r), today: today, roster: roster, last: last, lastAt: data[0] ? data[0].at : null,
                 doneMe: done.some(function (l) { return l.sid === me.id; }),
                 doneBy: done.map(function (l) { var s = st[l.sid]; return s ? s.num + " " + s.name : ""; }).filter(String) };
+    var sg = logs.filter(function (l) { return l.kind === "sign"; })[0];
+    out.sign = sg ? { at: sg.at, by: st[sg.sid] ? st[sg.sid].num + " " + st[sg.sid].name : "" } : null;
     if (r.tool === "device") {
       out.devices = rows_("devices").filter(function (x) { return x.roleId === r.id; }).sort(function (a, b) { return a.no - b.no; }).map(clean_);
-      out.recent = rows_("roleLogs").filter(function (l) { return l.roleId === r.id; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 15)
+      out.recent = rows_("roleLogs").filter(function (l) { return l.roleId === r.id && l.kind === "device"; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 15)
         .map(function (l) { var x = JSON.parse(l.data || "{}"); x.at = l.at; return x; });
     }
     return out;
   },
   roleSave: function (me, d) {
     var r = roleGate_(me, d.roleId, d.rtok), date = /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? d.date : dayStr_(), data;
-    var actives = rows_("students").filter(function (s) { return s.active; }).map(function (s) { return s.id; });
+    var only = roleRoster_(r);
+    var actives = rows_("students").filter(function (s) { return s.active && (!only.length || r.tool === "device" || only.indexOf(s.id) >= 0); }).map(function (s) { return s.id; });
     if (r.tool === "check") {
       var set = (d.checked || []).map(String);
       data = { label: r.label || r.name, checked: actives.filter(function (id) { return set.indexOf(id) >= 0; }), unchecked: actives.filter(function (id) { return set.indexOf(id) < 0; }) };
@@ -912,6 +919,18 @@ var STU = {
       }
     }
     return { message: msg };
+  },
+  // ✍️ 선생님께 검사받기 : 선생님이 학생 기기에서 선생님 비밀번호로 서명 (하루 한 번)
+  roleSign: function (me, d) {
+    var r = roleGate_(me, d.roleId, d.rtok), today = dayStr_();
+    if (fails_("tsign") >= 10) throw UErr("LOCKED", "비밀번호를 너무 많이 틀렸어요. 10분 뒤에 다시 해 주세요.");
+    var h = settings_().teacherPwHash;
+    if (!h || h !== hash_(secret_() + "|teacher|" + String(d.pw || ""))) { fail_("tsign"); throw UErr("BAD_PW", "선생님 비밀번호가 맞지 않아요."); }
+    clearFail_("tsign");
+    if (rows_("roleLogs").some(function (l) { return l.kind === "sign" && l.roleId === r.id && l.date === today; })) return { message: "오늘은 이미 검사받았어요 ✅" };
+    var t = curTerm_();
+    insert_("roleLogs", [{ id: id_(), roleId: r.id, sid: me.id, date: today, kind: "sign", data: JSON.stringify({ memo: str_(d.memo, 60) }), at: now_(), termId: t ? t.id : "" }]);
+    return { message: "✍️ 선생님 검사 완료! (" + r.name + ")" };
   },
   // 우리 반 역할 : 지원 중이면 역할 정보 + 내 지원, 배정 끝이면 역할별 명단
   roleBoard: function (me) {
@@ -1332,6 +1351,12 @@ var TEA = {
     if (x.basePt != null) fields.basePt = Math.max(0, Math.min(999, int_(x.basePt, 0)));
     if (x.dailyPt != null) fields.dailyPt = Math.max(0, Math.min(99, int_(x.dailyPt, 0)));
     if (x.rule != null) fields.rule = str_(x.rule, 300);
+    if (x.signWhen != null) fields.signWhen = str_(x.signWhen, 12);
+    if (x.roster != null) {
+      var ok = rows_("students").map(function (s) { return s.id; });
+      var ro = (Array.isArray(x.roster) ? x.roster : []).map(String).filter(function (id) { return ok.indexOf(id) >= 0; });
+      fields.roster = tool === "device" || !ro.length ? "" : JSON.stringify(ro);
+    }
     var r = x.id ? role_(x.id) : null;
     if (r) { Object.assign(r, fields); save_("roles", r); }
     else { r = Object.assign({ id: id_(), order: rows_("roles").length + 1 }, fields); insert_("roles", [r]); }
