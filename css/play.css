@@ -60,14 +60,14 @@ body.play-page { overflow-x: hidden; }
 @keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
 
 /* 화면 분할 */
-.play-view { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(380px, 1.25fr); gap: 20px; align-items: start; }
+.play-view { display: grid; grid-template-columns: minmax(240px, 0.6fr) minmax(420px, 1.6fr); gap: 16px; align-items: start; } /* 영상을 크게 (16:9 유지) */
 .letter-panel { min-height: 70vh; display: flex; flex-direction: column; }
 .letter-panel .to { font-family: var(--font-title); font-size: 24px; color: var(--muted); }
 .letter-panel .song { font-family: var(--font-title); font-size: 24px; margin: 8px 0 4px; padding-right: 74px; word-break: keep-all; }
 .letter-panel .from { font-family: var(--font-title); font-size: 24px; margin-bottom: 12px; }
 .letter-panel .from b { background: var(--yellow); padding: 0 8px; border-radius: 6px; }
 .letter-panel .body {
-  flex: 1; white-space: pre-wrap; word-break: break-word; font-size: 30px; line-height: 2; overflow: auto; max-height: 56vh;
+  flex: 1; white-space: pre-wrap; word-break: break-word; font-size: 22px; line-height: 2; overflow: auto; max-height: 56vh;
   background-image: repeating-linear-gradient(transparent, transparent calc(2em - 2px), #f0dcc8 calc(2em - 2px), #f0dcc8 2em);
   background-attachment: local; padding: 0 4px;
 }
@@ -111,7 +111,7 @@ body.play-page { overflow-x: hidden; }
 .reveal .who, .letter-panel, .player-box, .volume, .ended-banner { border-radius: 0; }
 .reveal .who { clip-path: var(--step); border: 0; box-shadow: inset 0 0 0 4px var(--ink); background: var(--paper); }
 .reveal .half { border-radius: 0 !important; }
-.letter-panel .body { font-size: 30px; }
+.letter-panel .body { font-size: 22px; }
 .letter-panel .song { padding-right: 0; }
 .player-box { clip-path: var(--step); border: 0; box-shadow: none; }
 .ad-cover .bunny svg { width: 72px; height: 72px; }
@@ -128,7 +128,7 @@ body.play-page { overflow-x: hidden; }
 
 /* ⏱ 재생 시간 제한 */
 .limit-opts { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; }
-.time-left { align-self: center; font-size: 15px; background: var(--lemon, #ffe48a); padding: 6px 10px; }
+.time-left { align-self: center; font-size: 26px; font-weight: 700; background: var(--lemon, #ffe48a); padding: 10px 18px; border: 3px solid #4a3216; box-shadow: 3px 3px 0 #4a3216; }
 #nextBtn.pulse { animation: nextpulse 0.8s steps(2) infinite; }
 @keyframes nextpulse { 50% { transform: translateY(-3px); filter: brightness(1.15); } }
 
@@ -136,3 +136,11 @@ body.play-page { overflow-x: hidden; }
 .time-big { position: absolute; top: 10px; left: 10px; z-index: 6; background: rgba(255, 228, 138, .95); color: #4a3216; border: 3px solid #4a3216; border-radius: 10px; padding: 6px 12px; font-size: 22px; font-weight: 700; box-shadow: 3px 3px 0 #4a3216; pointer-events: none; }
 .time-big.warn, .time-left.warn { background: #ffb3b3; animation: tl-blink 1s steps(2) infinite; }
 @keyframes tl-blink { 50% { opacity: .55; } }
+
+.time-big { display: none !important; } /* (영상을 가리지 않게 아래에만 표시) */
+@media (max-width: 860px) { .play-view { grid-template-columns: 1fr; } }
+
+/* 교실 TV : 화면을 넓게 써서 영상을 크게 (16:9 유지 · 화면 높이를 넘지 않게) */
+.stage { max-width: min(1760px, 97vw); }
+.player-box { max-height: 72vh; }
+.player-box { width: min(100%, calc(72vh * 16 / 9)); }
