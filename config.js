@@ -7,5 +7,5 @@
    ※ 이 주소는 공개돼도 괜찮아요. 학생 정보는 비밀번호·로그인 확인을 거쳐야만 받을 수 있어요.
    ===================================================================== */
 window.APP_CONFIG = {
-  API_URL: ""
+  API_URL: "https://script.google.com/macros/s/AKfycbzTuU524UcEGcLbvzkyzDQ0hPJ1TrEUUBpav_jFxPSgSmXDtAUEDxgqqfVYhQKUtbw/exec"
 };
