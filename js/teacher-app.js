@@ -3,7 +3,7 @@
    ===================================================================== */
 (function () {
   const esc = C.esc;
-  let D = null, poll = null, dirty = false, gotState = false;
+  let D = null, poll = null, dirty = false, gotState = false, pending = 0, queue = Promise.resolve();
   // ⚡ 지난 자료를 이 기기에 잠깐 기억 → 들어오자마자 화면을 그리고, 바뀐 것만 서버에서 받아요 (잠그기 하면 지워요)
   const CK = "hub.tcache";
   const saveCache = (() => { let t = 0; return () => { clearTimeout(t); t = setTimeout(() => { try { if (D && C.tTok()) localStorage.setItem(CK, JSON.stringify({ tok: C.tTok().slice(-12), D })); } catch (e) {} }, 400); }; })();
@@ -41,6 +41,27 @@
         if (canRedraw()) { const y = window.scrollY; render(); window.scrollTo(0, y); }
         return r;
       } catch (e) { C.err(e); await refresh(true); render(); throw e; }
+    },
+    // ⚡ 기다리지 않기 : 화면을 먼저 바꾸고(patch) 바로 다시 그린 뒤, 서버 저장은 뒤에서 차례대로
+    //    저장이 실패하면 알려 주고 서버 자료로 되돌려요
+    fast: (action, data, patch, okMsg, opt) => {
+      opt = opt || {};
+      if (patch) { try { patch(D); } catch (e) {} saveCache(); }
+      redraw();
+      if (okMsg) C.toast(okMsg, "ok");
+      pending++;
+      const job = queue.then(async () => {
+        gotState = false;
+        let r;
+        try { r = await C.T(action, data); }
+        catch (e) { if (e.code === "NO_ACTION" && opt.fallback) r = await opt.fallback(); else throw e; }
+        if (!gotState || opt.fallback) await refresh(true, true);
+        return r;
+      });
+      queue = job.catch(() => {});
+      job.then((r) => { pending--; if (!pending) redraw(); if (opt.done) opt.done(r); })
+        .catch(async (e) => { pending--; C.err(e); await refresh(true, true); redraw(); });
+      return job;
     },
     act: (btn, action, data, okMsg) => C.busy(btn, async () => {
       gotState = false;
@@ -103,7 +124,8 @@
     C.$("#pw").focus();
   }
 
-  async function refresh(force) {
+  async function refresh(force, mine) {
+    if (pending && !mine) return false; // 저장 중에는 예전 자료로 덮어쓰지 않게
     try {
       const r = await C.T("tState", { since: force || !D ? -1 : D.version, tv: D && D.tv ? D.tv : null });
       return merge(r);
@@ -111,6 +133,7 @@
   }
 
   function startHub() {
+    C.checkServer();
     // 화면을 옮길 때마다 바로 그리고, 새 소식이 있으면 한 번 더 그려요
     window.onhashchange = async () => { render(); if ((await refresh(false)) && canRedraw()) render(); };
     render();
@@ -125,8 +148,10 @@
   function stopPoll() { if (poll) clearInterval(poll); poll = null; }
   function canRedraw() {
     const a = document.activeElement;
-    return !dirty && !(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) && !document.querySelector(".modal-ov, .board-tv");
+    const typing = a && (/TEXTAREA|SELECT/.test(a.tagName) || (a.tagName === "INPUT" && !/checkbox|radio|button|submit/.test(a.type)));
+    return !dirty && !typing && !document.querySelector(".modal-ov, .board-tv");
   }
+  function redraw() { if (canRedraw()) { const y = window.scrollY; render(); window.scrollTo(0, y); } }
   function go(id) { location.hash = id ? "#" + id : ""; }
 
   function render() {

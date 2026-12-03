@@ -3,6 +3,8 @@
    실패(마감까지 못 채움)·취소하면 낸 포인트를 학생마다 돌려줘요.
    ===================================================================== */
 (function () {
+  // (선생님 화면 파일이 예전 것이어도 버튼이 동작하게)
+  const fast = (ctx, a, d, p, m, o) => (ctx.fast ? ctx.fast(a, d, p, m, o) : ctx.act(null, a, d, m));
   const esc = C.esc;
   const ST = { open: ["진행 중", "ok"], success: ["🎉 성공", "ok"], failed: ["실패 · 환불됨", "bad"], canceled: ["취소 · 환불됨", "gray"] };
   const COLORS = ["pink", "mint", "sky", "lemon", "peach", "teal"];
@@ -38,8 +40,9 @@
       if (a === "tv") return tv(ctx, ev.id);
       if (a === "who") return who(ctx, ev);
       if (a === "edit") return edit(ctx, ev);
-      if (a === "post") return ctx.act(b, "eventPost", { id: ev.id, on: true, days: 7 }, "📢 학생 화면에 일주일 동안 게시해요");
-      if (a === "unpost") { if (await C.confirm("성공 이벤트 게시를 내릴까요? 학생 화면에서 바로 사라져요.", "게시 삭제", true)) ctx.act(b, "eventPost", { id: ev.id, on: false }, "게시를 내렸어요"); return; }
+      const find = (D) => D.events.find((x) => x.id === ev.id) || {};
+      if (a === "post") return fast(ctx, "eventPost", { id: ev.id, on: true, days: 7 }, (D) => { const x = find(D); x.postedAt = Date.now(); x.postUntil = Date.now() + 7 * 864e5; }, "📢 학생 화면에 일주일 동안 게시해요");
+      if (a === "unpost") { if (await C.confirm("성공 이벤트 게시를 내릴까요? 학생 화면에서 바로 사라져요.", "게시 삭제", true)) fast(ctx, "eventPost", { id: ev.id, on: false }, (D) => { find(D).postUntil = Date.now() - 1; }, "게시를 내렸어요"); return; }
       if (a === "del") { if (await C.confirm("'" + esc(ev.title) + "' 이벤트를 목록에서 지울까요?", "삭제", true)) ctx.act(b, "eventDelete", { id: ev.id }, "지웠어요"); return; }
       if (a === "failed" || a === "canceled") {
         const word = a === "failed" ? "실패 처리" : "취소";

@@ -2,6 +2,8 @@
    💌 음악 편지 : 포인트로 신청곡과 사연 보내기 → 선생님 승인 → 교실 TV에서 뽑기
    ===================================================================== */
 (function () {
+  // (선생님 화면 파일이 예전 것이어도 버튼이 동작하게)
+  const fast = (ctx, a, d, p, m, o) => (ctx.fast ? ctx.fast(a, d, p, m, o) : ctx.act(null, a, d, m));
   const esc = C.esc;
   const SST = { pending: "📮 보냈어요", approved: "💌 뽑기 상자에 쏙", rejected: "📭 다음에 또 신청해요" }; // 학생용 (부드러운 말)
   const ST = { pending: ["⏳ 확인 중", "warn"], approved: ["✅ 승인", "ok"], rejected: ["🙅 거절", "bad"] };
@@ -73,15 +75,15 @@
         const say = st2 === "approved" ? "✅ " + list2.length + "곡 승인! 뽑기 상자에 들어갔어요" : st2 === "rejected" ? "🙅 " + list2.length + "곡 거절했어요" : list2.length + "곡을 대기로 돌렸어요";
         // (앱스크립트가 예전 버전이면 한 곡씩 차례로 처리)
         const fallback = async () => { for (const id of list2) await C.T("musicSet", { id, status: st2 }); return { count: list2.length }; };
-        ctx.fast("musicBulk", { ids: list2, status: st2 }, (D) => setLocal(D, list2, st2), say, { fallback });
+        fast(ctx, "musicBulk", { ids: list2, status: st2 }, (D) => setLocal(D, list2, st2), say, { fallback });
         return;
       }
       const card = e.target.closest(".req[data-id]"); if (!card) return;
       const id = card.dataset.id, b = e.target.closest("button");
       if (!b) return;
-      if (b.dataset.s) { const s2 = b.dataset.s; picked.delete(id); ctx.fast("musicSet", { id, status: s2 }, (D) => setLocal(D, [id], s2), MSG[s2]); }
-      else if (b.hasAttribute("data-unplay")) ctx.fast("musicSet", { id, played: false }, (D) => { const m = D.music.find((x) => x.id === id); if (m) m.played = false; }, "다시 뽑기 상자에 넣었어요");
-      else if (b.hasAttribute("data-del") && (await C.confirm("이 신청을 삭제할까요? (" + esc(ctx.pt()) + "는 돌려주지 않아요. 돌려주려면 '거절'을 눌러요)", "삭제", true))) ctx.fast("musicDelete", { id }, (D) => { D.music = D.music.filter((x) => x.id !== id); }, "삭제했어요");
+      if (b.dataset.s) { const s2 = b.dataset.s; picked.delete(id); fast(ctx, "musicSet", { id, status: s2 }, (D) => setLocal(D, [id], s2), MSG[s2]); }
+      else if (b.hasAttribute("data-unplay")) fast(ctx, "musicSet", { id, played: false }, (D) => { const m = D.music.find((x) => x.id === id); if (m) m.played = false; }, "다시 뽑기 상자에 넣었어요");
+      else if (b.hasAttribute("data-del") && (await C.confirm("이 신청을 삭제할까요? (" + esc(ctx.pt()) + "는 돌려주지 않아요. 돌려주려면 '거절'을 눌러요)", "삭제", true))) fast(ctx, "musicDelete", { id }, (D) => { D.music = D.music.filter((x) => x.id !== id); }, "삭제했어요");
     };
   }
 

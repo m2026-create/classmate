@@ -185,7 +185,7 @@
     setTimeout(() => t.remove(), 3400);
   };
   // 🔧 화면 파일과 앱스크립트가 짝이 맞는지 확인 (앱스크립트를 '새 버전'으로 배포 안 하면 새 기능이 안 돼요)
-  C.BUILD = "2026-12-03f";
+  C.BUILD = "2026-12-03g";
   C.oldServer = () => {
     if (C.demo || document.getElementById("oldSrv")) return;
     const d = document.createElement("div");
@@ -194,7 +194,15 @@
     d.querySelector("button").onclick = () => d.remove();
     document.body.prepend(d);
   };
-  C.checkServer = async () => { if (C.demo) return; try { const r = await C.call("ver"); if (!r || r.build !== C.BUILD) C.oldServer(); } catch (e) {} };
+  C.checkServer = async () => {
+    if (C.demo) return;
+    let sv = "?";
+    try { const r = await C.call("ver"); sv = (r && r.build) || "예전"; if (sv !== C.BUILD) C.oldServer(); } catch (e) {}
+    // 오른쪽 아래 작은 글씨 : 화면 파일 · 앱스크립트 버전 (둘이 같으면 제대로 올라간 것)
+    let b = document.getElementById("verTag");
+    if (!b) { b = document.createElement("div"); b.id = "verTag"; b.className = "ver-tag"; document.body.appendChild(b); }
+    b.textContent = "화면 " + C.BUILD + " · 서버 " + sv + (sv === C.BUILD ? " ✓" : " ✗");
+  };
   C.err = (e) => C.toast((e && e.message) || "오류가 났어요", "error");
 
   /* ---------- 대화상자 (브라우저 기본 창 대신) ---------- */

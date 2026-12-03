@@ -5,6 +5,8 @@
    - 학생을 골라서 성별 한꺼번에 정하기
    ===================================================================== */
 (function () {
+  // (선생님 화면 파일이 예전 것이어도 버튼이 동작하게)
+  const fast = (ctx, a, d, p, m, o) => (ctx.fast ? ctx.fast(a, d, p, m, o) : ctx.act(null, a, d, m));
   const esc = C.esc;
   let draft = [];          // 만들기 전 미리보기 목록 [{num, name, gender, sel}]
   const selRows = new Set(); // 계정 표에서 고른 학생 id
@@ -206,7 +208,7 @@
       if (!b) return;
       const s = ctx.stu(b.closest("tr").dataset.id), who = s.num + "번 " + esc(s.name || "");
       if (b.dataset.a === "reset") { if (await C.confirm(who + "의 비밀번호를 0000으로 되돌릴까요?", "되돌리기")) ctx.act(b, "studentResetPw", { id: s.id }, "🔑 0000으로 되돌렸어요"); }
-      else if (b.dataset.a === "active") ctx.act(b, "studentUpdate", { id: s.id, active: !s.active }, s.active ? "쉬게 했어요 (로그인할 수 없어요)" : "다시 사용해요");
+      else if (b.dataset.a === "active") { const on = !s.active; fast(ctx, "studentUpdate", { id: s.id, active: on }, (D) => { const x = D.students.find((y) => y.id === s.id); if (x) x.active = on; }, on ? "다시 사용해요" : "쉬게 했어요 (로그인할 수 없어요)"); }
       else if (b.dataset.a === "del") { if (await C.confirm(who + " 계정을 삭제할까요?\n포인트 기록은 남지만 되살릴 수 없어요. 잠깐 쉬게 하려면 '쉬게'를 눌러요.", "삭제", true)) ctx.act(b, "studentDelete", { id: s.id }, "삭제했어요"); }
       else if (b.dataset.a === "edit") {
         const v = await C.form("계정 고치기", '<div class="field"><label>번호</label><input class="pinput" name="num" type="number" min="1" max="99" value="' + s.num + '"></div><div class="field"><label>이름</label><input class="pinput" name="name" maxlength="10" value="' + esc(s.name) + '"></div>' +

@@ -209,7 +209,7 @@ function doGet() {
    · TV2 : { s: 스키마, k: 캐시 열쇠, n: 다음 번호, v: 전체 버전, t: { 표이름: [버전, 조각 수, 줄 수] } }
    --------------------------------------------------------------------- */
 var SCHEMA_V = "hub-2026-12-03d";
-var BUILD = "2026-12-03f"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
+var BUILD = "2026-12-03g"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
 var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false, _pend = {}, _next = {};
 function cache_() { return CacheService.getScriptCache(); }
 function tvLoad_(fresh) {

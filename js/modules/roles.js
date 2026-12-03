@@ -222,6 +222,7 @@
     C.$("#rp").focus();
   }
 
+  let saveQ = Promise.resolve(); // (저장 순서 지키기)
   async function call(el, ctx, r, action, data) {
     try { return await C.S(action, Object.assign({ roleId: r.id, rtok: sess[r.id].rtok }, data || {})); }
     catch (e) {
@@ -250,7 +251,7 @@
     try { d = await call(el, ctx, r, "roleData"); } catch (e) { if (e.code !== "ROLE_PW") C.err(e); return; }
     const pt = esc(ctx.pt()), R = d.role;
     const head = '<div class="row mb">' + PX.svg(r.icon || "star").replace("<svg", '<svg style="width:48px;height:48px"') + '<div class="grow"><h2 style="margin:0">' + esc(R.name) + '</h2><div class="small">' + esc(R.desc || "") + "</div></div>" +
-      '<span class="tag">' + esc(d.today.slice(5).replace("-", "월 ")) + "일</span>" + (d.lastAt ? '<span class="tag ok">' + C.fmt(d.lastAt).split(" ")[1] + " 저장됨</span>" : "") + "</div>" +
+      '<span class="tag">' + esc(d.today.slice(5).replace("-", "월 ")) + "일</span>" + '<span class="tag ok" id="savedTag"' + (d.lastAt ? "" : " hidden") + ">" + (d.lastAt ? C.fmt(d.lastAt).split(" ")[1] + " 저장됨" : "") + "</span>" + "</div>" +
       // 포인트 규칙 (선생님이 적은 글)
       (R.basePt || R.dailyPt || R.rule ? '<div class="pcard lemon mb" id="rule"><div class="row"><b class="grow">💰 역할 포인트</b>' + (R.basePt ? '<span class="tag ok">기간 끝 기본 ' + R.basePt + " " + pt + "</span>" : "") + (R.dailyPt ? '<span class="tag ok">하루 완료 +' + R.dailyPt + " " + pt + "</span>" : "") + "</div>" +
         (R.rule ? '<div class="mt" style="line-height:1.7">' + esc(R.rule).replace(/\n/g, "<br>") + "</div>" : "") + "</div>" : "") +
@@ -259,7 +260,14 @@
       const res = await call(el, ctx, r, "roleSave", Object.assign({}, data, { complete: true }));
       C.toast(res.message, "ok"); await ctx.reload(); loadTool(el, ctx, r);
     });
-    const save = (btn, data) => C.busy(btn, async () => { const res = await call(el, ctx, r, "roleSave", data); C.toast("✅ " + res.message, "ok"); loadTool(el, ctx, r); });
+    // ⚡ 저장은 기다리지 않아요 (고른 화면이 이미 그대로라서) — 실패하면 알려 주고 다시 불러와요
+    const save = (btn, data) => {
+      const tag = C.$("#savedTag"); if (tag) { tag.hidden = false; tag.className = "tag warn"; tag.textContent = "저장 중…"; }
+      saveQ = saveQ.then(() => call(el, ctx, r, "roleSave", data)).then((res) => {
+        const g = C.$("#savedTag"); if (g) { g.className = "tag ok"; g.textContent = C.fmt(Date.now()).split(" ")[1] + " 저장됨"; }
+        C.toast("✅ " + ((res && res.message) || "저장했어요"), "ok");
+      }).catch((x) => { C.err(x); loadTool(el, ctx, r); });
+    };
     if (R.tool === "check") {
       el.innerHTML = head + '<div class="pcard paper">' + rosterBox(d, R.label, d.last ? d.last.checked || [] : []) + footer(d, true) + "</div>";
       bindRoster(el, d);

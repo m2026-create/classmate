@@ -3,6 +3,8 @@
    🙋 학생 : 역할 지원하기(1~3지망) · 우리 반 역할(명단) · 메시지
    ===================================================================== */
 (function () {
+  // (선생님 화면 파일이 예전 것이어도 버튼이 동작하게)
+  const fast = (ctx, a, d, p, m, o) => (ctx.fast ? ctx.fast(a, d, p, m, o) : ctx.act(null, a, d, m));
   const esc = C.esc;
   const COLORS = ["lemon", "sky", "mint", "peach", "pink", "teal"];
   const ratio = (r) => {
@@ -79,7 +81,8 @@
       const b = e.target.closest("[data-mk]"); if (!b) return;
       const tr = b.closest("tr"), data = { sid: tr.dataset.sid, roleId: tr.dataset.rid };
       if (b.dataset.mk === "unblock") data.veryBad = false; else data.score = 0;
-      ctx.act(b, "markSet", data, b.dataset.mk === "unblock" ? "⛔를 풀었어요. 이제 지원할 수 있어요" : "평가를 0으로 돌렸어요");
+      fast(ctx, "markSet", data, (D) => { const m = (D.marks || []).find((x) => x.sid === data.sid && x.roleId === data.roleId); if (m) { if (data.veryBad === false) m.veryBad = false; if (data.score === 0) m.score = 0; } },
+        b.dataset.mk === "unblock" ? "⛔를 풀었어요. 이제 지원할 수 있어요" : "평가를 0으로 돌렸어요");
     };
     const startNew = async (btn, pay) => {
       const base = pay ? pay.base : undefined;
