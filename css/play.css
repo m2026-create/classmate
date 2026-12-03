@@ -1,0 +1,127 @@
+/* =====================================================================
+   📺 음악 편지 뽑기 화면 (pixel.css 위에 덧붙임)
+   ===================================================================== */
+:root { --pink-l: #ffd6e0; --yellow: #ffd23f; --yellow-l: #fff1c4; --mint-l: #d4f5ec; --lav-l: #ece3ff; --sky-l: #dcecff;
+  --radius: 0px; --shadow: 4px 4px 0 #4a2f1d; --font-title: "Galmuri11", sans-serif; --font-body: "Galmuri14", sans-serif; }
+body.play-page { overflow-x: hidden; }
+.draw-view { text-align: center; padding-top: 10px; }
+.file-warn { background: #fff0c2; text-align: left; max-width: 720px; margin: 0 auto 18px; font-size: 15px; }
+.draw-view h1 { font-size: 36px; text-shadow: 3px 3px 0 var(--pink-l); }
+
+/* 뽑기 기계 */
+.machine { position: relative; width: 300px; margin: 18px auto 8px; }
+.machine .dome {
+  position: relative; width: 300px; height: 260px; margin: 0 auto; border: 4px solid var(--ink); border-radius: 150px 150px 30px 30px;
+  background: radial-gradient(circle at 30% 25%, rgba(255,255,255,0.95) 0 18px, rgba(220,240,255,0.55) 19px);
+  overflow: hidden; box-shadow: inset -12px -10px 0 rgba(142,197,255,0.25);
+}
+.capsule {
+  position: absolute; width: 54px; height: 54px; border-radius: 50%; border: 3px solid var(--ink);
+  background: linear-gradient(var(--c1, var(--pink)) 50%, #fff 50%);
+  animation: jiggle 2.4s ease-in-out infinite;
+}
+.capsule::after { content: ""; position: absolute; left: 10px; top: 8px; width: 12px; height: 8px; border-radius: 50%; background: rgba(255,255,255,0.8); }
+@keyframes jiggle { 0%,100% { transform: translate(0,0) rotate(0); } 50% { transform: translate(2px,-3px) rotate(10deg); } }
+.machine.shaking .capsule { animation: tumble 0.35s linear infinite; }
+@keyframes tumble { 0% { transform: translate(0,0) rotate(0); } 25% { transform: translate(-10px,-18px) rotate(90deg); } 50% { transform: translate(8px,-6px) rotate(180deg); } 75% { transform: translate(-4px,-14px) rotate(270deg); } 100% { transform: translate(0,0) rotate(360deg); } }
+.machine.shaking .dome { animation: shake 0.3s infinite; }
+.machine .body {
+  position: relative; width: 260px; height: 150px; margin: -6px auto 0; background: var(--pink); border: 4px solid var(--ink); border-radius: 18px 18px 26px 26px;
+  box-shadow: 5px 5px 0 var(--ink);
+}
+.machine .slot { position: absolute; left: 24px; bottom: 22px; width: 84px; height: 60px; border: 4px solid var(--ink); border-radius: 12px; background: #5a3d3d; }
+.machine .knob { position: absolute; right: 34px; top: 30px; width: 78px; height: 78px; border-radius: 50%; border: 4px solid var(--ink); background: var(--yellow);
+  display: flex; align-items: center; justify-content: center; transition: transform 0.6s; }
+.machine .knob::before { content: ""; width: 56px; height: 14px; border-radius: 8px; background: #fff; border: 3px solid var(--ink); }
+.machine.shaking .knob { transform: rotate(540deg); }
+.machine .label { position: absolute; left: 0; right: 0; top: 8px; text-align: left; padding-left: 22px; font-family: var(--font-title); color: #fff; font-size: 24px;
+  text-shadow: 2px 2px 0 var(--ink); }
+.pool-count { font-family: var(--font-title); font-size: 24px; margin: 16px 0 6px; }
+.pool-count b { font-size: 36px; color: #e2577a; }
+.draw-btn { font-size: 24px; padding: 14px 44px; margin-top: 8px; }
+.draw-opts { margin-top: 14px; color: var(--muted); }
+.draw-opts label { cursor: pointer; }
+
+/* 뽑기 연출 */
+.reveal { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; flex-direction: column;
+  background: rgba(74,59,51,0.55); }
+.reveal .big-capsule { position: relative; width: 170px; height: 170px; animation: drop 0.7s cubic-bezier(.3,1.6,.5,1); }
+.reveal .half { position: absolute; left: 0; width: 170px; height: 85px; border: 5px solid var(--ink); transition: transform 0.6s ease-in; }
+.reveal .half.top { top: 0; border-radius: 85px 85px 0 0; background: var(--c1, var(--pink)); border-bottom-width: 2px; }
+.reveal .half.bot { bottom: 0; border-radius: 0 0 85px 85px; background: #fff; border-top-width: 2px; }
+.reveal.open .half.top { transform: translate(-60px, -120px) rotate(-40deg); }
+.reveal.open .half.bot { transform: translate(60px, 120px) rotate(30deg); opacity: 0; }
+.reveal .who { margin-top: 20px; background: var(--paper); border: 4px solid var(--ink); border-radius: 20px; padding: 16px 30px; box-shadow: var(--shadow);
+  font-family: var(--font-title); font-size: 36px; transform: scale(0); transition: transform 0.45s cubic-bezier(.3,1.6,.5,1); text-align: center; }
+.reveal.open .who { transform: scale(1); }
+.reveal .who small { display: block; font-size: 15px; color: var(--muted); }
+@keyframes drop { from { transform: translateY(-80vh) rotate(-200deg); } to { transform: translateY(0) rotate(0); } }
+.confetti { position: fixed; top: -20px; width: 12px; height: 18px; z-index: 90; animation: fall linear forwards; border-radius: 3px; }
+@keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
+
+/* 화면 분할 */
+.play-view { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(380px, 1.25fr); gap: 20px; align-items: start; }
+.letter-panel { min-height: 70vh; display: flex; flex-direction: column; }
+.letter-panel .to { font-family: var(--font-title); font-size: 24px; color: var(--muted); }
+.letter-panel .song { font-family: var(--font-title); font-size: 24px; margin: 8px 0 4px; padding-right: 74px; word-break: keep-all; }
+.letter-panel .from { font-family: var(--font-title); font-size: 24px; margin-bottom: 12px; }
+.letter-panel .from b { background: var(--yellow); padding: 0 8px; border-radius: 6px; }
+.letter-panel .body {
+  flex: 1; white-space: pre-wrap; word-break: break-word; font-size: 30px; line-height: 2; overflow: auto; max-height: 56vh;
+  background-image: repeating-linear-gradient(transparent, transparent calc(2em - 2px), #f0dcc8 calc(2em - 2px), #f0dcc8 2em);
+  background-attachment: local; padding: 0 4px;
+}
+.player-panel { position: sticky; top: 14px; }
+.player-box { position: relative; width: 100%; aspect-ratio: 16/9; border: 4px solid var(--ink); border-radius: 18px; overflow: hidden; background: #222; box-shadow: var(--shadow); }
+.player-box iframe, .player-box #player { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ad-cover {
+  position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px;
+  background: var(--lav-l);
+  background-image: radial-gradient(#fff 3px, transparent 3px); background-size: 26px 26px;
+  transition: opacity 0.35s;
+}
+.ad-cover .bunny { font-size: 64px; animation: fly 0.9s ease-in-out infinite alternate; }
+.ad-cover .msg { font-family: var(--font-title); font-size: 24px; }
+.ad-cover .sub { color: var(--muted); font-size: 15px; }
+.ad-cover .dots span { display: inline-block; width: 12px; height: 12px; margin: 0 4px; border-radius: 50%; background: var(--pink); border: 2px solid var(--ink); animation: bounce 0.9s infinite; }
+.ad-cover .dots span:nth-child(2) { animation-delay: 0.15s; background: var(--yellow); }
+.ad-cover .dots span:nth-child(3) { animation-delay: 0.3s; background: var(--mint); }
+@keyframes bounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+.ad-cover.peek { opacity: 0; pointer-events: none; }
+.peek-bar { position: absolute; z-index: 6; left: 50%; top: 10px; transform: translateX(-50%); }
+.player-msg { position: absolute; inset: 0; z-index: 7; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px; gap: 10px;
+  background: var(--paper); font-size: 15px; }
+.player-msg .big-emoji { font-size: 56px; }
+.controls { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.volume { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 240px; background: #fff; border: 3px solid var(--ink); border-radius: 999px; padding: 6px 16px; box-shadow: 3px 3px 0 var(--ink); }
+.volume .ic { font-size: 24px; cursor: pointer; user-select: none; }
+.volume input[type="range"] { flex: 1; accent-color: var(--pink); height: 26px; cursor: pointer; }
+.volume .val { font-family: var(--font-title); width: 40px; text-align: right; }
+.ended-banner { margin-top: 14px; text-align: center; background: var(--yellow-l); }
+
+
+/* 픽셀 화면에 맞게 다듬기 */
+.draw-view { padding-top: 0; }
+.machine .dome { border-radius: 0; clip-path: polygon(20% 0, 80% 0, 100% 20%, 100% 100%, 0 100%, 0 20%); border: 0; box-shadow: inset 0 0 0 4px var(--ink), inset -14px -12px 0 0 rgba(142,197,255,0.35); background: #e7f4ff; }
+.capsule { border-radius: 0; clip-path: var(--step-s); box-shadow: inset 0 0 0 3px var(--ink); border: 0; }
+.capsule::after { border-radius: 0; }
+.machine .body { border-radius: 0; clip-path: var(--step); border: 0; box-shadow: inset 0 0 0 4px var(--ink), inset 0 -10px 0 4px #e0708a; background: #ff8fab; }
+.machine .slot, .machine .knob { border-radius: 0; }
+.machine .knob { clip-path: var(--step-s); }
+.reveal .who, .letter-panel, .player-box, .volume, .ended-banner { border-radius: 0; }
+.reveal .who { clip-path: var(--step); border: 0; box-shadow: inset 0 0 0 4px var(--ink); background: var(--paper); }
+.reveal .half { border-radius: 0 !important; }
+.letter-panel .body { font-size: 30px; }
+.letter-panel .song { padding-right: 0; }
+.player-box { clip-path: var(--step); border: 0; box-shadow: none; }
+.ad-cover .bunny svg { width: 72px; height: 72px; }
+.ad-cover .dots span { border-radius: 0; }
+.volume { clip-path: var(--step-s); border: 0; box-shadow: inset 0 0 0 3px var(--ink); background: #fff; }
+.pool-count b { color: #e2577a; }
+.draw-btn { font-size: 24px; }
+.controls .pbtn { font-size: 15px; }
+
+/* 굵은 글씨는 Galmuri11 Bold로만 */
+.pool-count, .machine .label, .reveal .who, .letter-panel .song, .letter-panel .from, .ad-cover .msg, .volume .val { font-family: var(--font-b); font-weight: 700; }
+.reveal .who small, .letter-panel .to, .letter-panel .body, .ad-cover .sub, .player-msg { font-family: var(--font); font-weight: 400; }
+@media (max-width: 860px) { .letter-panel .body { font-size: 15px; } }
