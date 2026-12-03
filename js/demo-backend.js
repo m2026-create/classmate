@@ -209,7 +209,7 @@ function doGet() {
    · TV2 : { s: 스키마, k: 캐시 열쇠, n: 다음 번호, v: 전체 버전, t: { 표이름: [버전, 조각 수, 줄 수] } }
    --------------------------------------------------------------------- */
 var SCHEMA_V = "hub-2026-12-03h";
-var BUILD = "2026-12-03m"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
+var BUILD = "2026-12-03n"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
 var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false, _pend = {}, _next = {};
 function cache_() { return CacheService.getScriptCache(); }
 function tvLoad_(fresh) {
@@ -506,7 +506,7 @@ function roleRoster_(r) { try { var a = JSON.parse(r.roster || "[]"); return Arr
 // 선생님께 검사받는 때 (기기 대여는 기본 '오후')
 function signWhen_(r) { return r.signWhen || (hasTool_(r, "device") ? "오후" : ""); }
 // 역할마다 켜고 끄는 기능 : check(명단 체크) · tasks(할 일 체크) · device(디벗 보관 확인)
-var TOOLS_ = ["check", "tasks", "device", "mission"]; // mission : 🏅 임무 완료! 도장 받기 (하루 여러 번)
+var TOOLS_ = ["check", "tasks", "device", "mission"]; // mission : 🏅 임무 완료! 포인트 받기 (하루 여러 번)
 function roleTools_(r) { var a = String(r.tool || "").split(",").filter(function (t) { return TOOLS_.indexOf(t) >= 0; }); return a.length ? a : ["check"]; }
 function hasTool_(r, t) { return roleTools_(r).indexOf(t) >= 0; }
 // 예전 모양 기록도 새 모양 {check, tasks, device}으로
@@ -946,20 +946,20 @@ var STU = {
     if (pts > 0) addPoints_(me.id, pts, "role", "역할 완료(선생님 검사): " + r.name + " (" + today.slice(5).replace("-", "/") + ")", tid);
     return { message: "✍️ 선생님 검사 완료! " + r.name + (pts > 0 ? " +" + pts + "포인트" : "") };
   },
-  // 🏅 임무 완료! 도장 받기 : 일을 할 때마다 선생님 비밀번호로 확인 → 그때마다 포인트 (하루 여러 번)
+  // 🏅 임무 완료! 포인트 받기 : 일을 할 때마다 선생님 비밀번호로 확인 → 그때마다 포인트 (하루 여러 번)
   roleStamp: function (me, d) {
     var r = roleGate_(me, d.roleId, d.rtok), today = dayStr_();
-    need_(hasTool_(r, "mission"), "이 역할에는 '임무 완료! 도장 받기'가 꺼져 있어요.");
+    need_(hasTool_(r, "mission"), "이 역할에는 '임무 완료! 포인트 받기'가 꺼져 있어요.");
     if (fails_("tsign") >= 10) throw UErr("LOCKED", "비밀번호를 너무 많이 틀렸어요. 10분 뒤에 다시 해 주세요.");
     var h = settings_().teacherPwHash;
     if (!h || h !== hash_(secret_() + "|teacher|" + String(d.pw || ""))) { fail_("tsign"); throw UErr("BAD_PW", "선생님 비밀번호가 맞지 않아요."); }
     clearFail_("tsign");
     var n = rows_("roleLogs").filter(function (l) { return l.kind === "stamp" && l.roleId === r.id && l.sid === me.id && l.date === today; }).length;
-    if (r.missionMax > 0 && n >= r.missionMax) throw UErr("MAX", "오늘은 도장을 " + r.missionMax + "개까지 받을 수 있어요. 내일 또 만나요!");
+    if (r.missionMax > 0 && n >= r.missionMax) throw UErr("MAX", "오늘은 " + r.missionMax + "번까지 받을 수 있어요. 내일 또 만나요!");
     var t = curTerm_(), tid = t ? t.id : "", pts = Math.max(0, r.missionPt || 0);
     insert_("roleLogs", [{ id: id_(), roleId: r.id, sid: me.id, date: today, kind: "stamp", data: JSON.stringify({ pts: pts, memo: str_(d.memo, 40) }), at: now_(), termId: tid }]);
-    if (pts > 0) addPoints_(me.id, pts, "role", "🏅 임무 완료 도장: " + (r.missionName || r.name) + (d.memo ? " (" + str_(d.memo, 40) + ")" : ""), tid);
-    return { message: "🏅 도장 쾅! " + (n + 1) + "번째" + (pts > 0 ? " · +" + pts + "포인트" : ""), count: n + 1 };
+    if (pts > 0) addPoints_(me.id, pts, "role", "🏅 임무 완료: " + (r.missionName || r.name) + (d.memo ? " (" + str_(d.memo, 40) + ")" : ""), tid);
+    return { message: "🏅 임무 완료! 오늘 " + (n + 1) + "번째" + (pts > 0 ? " · +" + pts + "포인트" : ""), count: n + 1 };
   },
   // 우리 반 역할 : 지원 중이면 역할 정보 + 내 지원, 배정 끝이면 역할별 명단
   roleBoard: function (me) {
