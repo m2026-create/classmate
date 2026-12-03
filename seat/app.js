@@ -106,7 +106,8 @@
     }
     const old = Object.fromEntries(r.students.map((x) => [x.id, x]));
     r.name = '우리 반 (학급 허브)';
-    r.students = hub.students.map((h) => ({ id: h.id, num: h.num, name: h.name, gender: h.gender || '', front: !!(old[h.id] && old[h.id].front) }));
+    const gk = (g) => (g === 'M' || g === '남' ? '남' : g === 'F' || g === '여' ? '여' : ''); // (학급 허브 성별 → 남/여)
+    r.students = hub.students.map((h) => ({ id: h.id, num: h.num, name: h.name, gender: gk(h.gender), front: !!(old[h.id] && old[h.id].front) }));
     const ids = new Set(r.students.map((x) => x.id));
     r.relations = r.relations.filter((x) => ids.has(x.a) && ids.has(x.b));
     r.pairs = (r.pairs || []).filter((x) => ids.has(x[0]) && ids.has(x[1]));
@@ -292,18 +293,34 @@
       <button data-act="count" data-key="${key}" data-delta="1" ${d}>+</button>
       <button class="auto ${auto ? 'on' : ''}" data-act="countAuto" data-key="${key}" ${d}>자동</button></div>`;
   }
-  function miniMap(L, n, fixed) {
+  // 3단계 그림 : 1단계 대형 + 빈자리(✕) + 2단계 성별 설정(남 파랑 · 여 분홍)을 함께 보여 줘요
+  function miniMap(L, n, fixed, c) {
+    c = c || {};
     const geo = geometry(L, false);
     const seats = Seating.analyze(L.grid, L.kind, L.groups).seats;
     const fixedCount = Object.keys(fixed).length;
+    const colG = c.colGender || {};
+    const want = (s) => {
+      if (c.genderMode === 'column') return colG[s.c] || '';
+      if (c.genderMode === 'opposite' && s.runLen >= 2) { const first = c.genderOrder === 'FM' ? '여' : '남'; return s.runPos % 2 === 0 ? first : (first === '남' ? '여' : '남'); }
+      return '';
+    };
     let k = 0;
     const cells = seats.map((s) => {
       const p = geo.map(s.r, s.c);
-      let cls = 'fix';
-      if (!fixed[s.key]) { k++; cls = k <= n - fixedCount ? 'on' : 'off'; }
-      return `<i class="${cls}" style="grid-row:${p.dr + 1};grid-column:${p.dc + 1}"></i>`;
+      let cls = 'fix', g = '';
+      if (!fixed[s.key]) { k++; cls = k <= n - fixedCount ? 'on' : 'off'; g = cls === 'on' ? want(s) : ''; }
+      if (c.genderMode === 'same' && cls === 'on' && s.runLen >= 2) cls += ' same';
+      return `<i class="${cls} ${g === '남' ? 'boy' : g === '여' ? 'girl' : ''}" style="grid-row:${p.dr + 1};grid-column:${p.dc + 1}">${g}</i>`;
     }).join('') + blockedCells(L, geo, 'blk');
-    return `<div class="mini-map ${L.kind === 'bus' ? 'bus' : ''}"><div class="mini-chalk"></div><div class="mini-grid" style="grid-template-columns:${geo.colT.join(' ')}">${cells}</div></div>`;
+    const gm = c.genderMode, leg = [];
+    if (gm === 'column' || gm === 'opposite') leg.push('<span><b class="lg boy"></b>남</span><span><b class="lg girl"></b>여</span>');
+    if (gm === 'column') leg.push('<span><b class="lg on"></b>자유</span>');
+    if (gm === 'same') leg.push('<span>짝꿍은 같은 성별끼리</span>');
+    if (gm === 'random' || !gm) leg.push('<span>성별은 랜덤</span>');
+    if (fixedCount) leg.push('<span><b class="lg fix"></b>미리 지정</span>');
+    if ((L.grid.join('').match(/X/g) || []).length) leg.push('<span>✕ 빈자리</span>');
+    return `<div class="mini-wrap"><div class="mini-map big ${L.kind === 'bus' ? 'bus' : ''}"><div class="mini-chalk"></div><div class="mini-grid" style="grid-template-columns:${geo.colT.join(' ')}">${cells}</div></div><div class="mini-legend">${leg.join('')}</div></div>`;
   }
   // 빈자리(X) 칸 그리기
   function blockedCells(L, geo, cls) {
@@ -435,7 +452,7 @@
           <div class="step-body">
             <div class="step3-row">
               <button class="grad-btn" data-act="openChange" data-tab="layout">✨ 대형 · 짝꿍 · 미리 자리 정하기</button>
-              ${miniMap(L, n, fixed)}
+              ${miniMap(L, n, fixed, c)}
               <div class="cm-sum">
                 ${mode !== 'bus' ? `<button class="link" data-act="openChange" data-tab="colg">👫 줄마다 남/여 ${Object.keys(c.colGender || {}).length}줄</button>` : ''}
                 <button class="link" data-act="openChange" data-tab="pairs">💞 짝꿍 지정 ${pairCnt}쌍</button>

@@ -142,3 +142,15 @@ body.theme-fresh .tb-title { flex: 0 1 auto; min-width: 220px; }
 body.theme-fresh .tb-right { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
 body.theme-fresh .board-stage { top: var(--tbh, 58px); }
 body.theme-fresh .float-btns { top: calc(var(--tbh, 58px) + 12px); }
+
+/* 3단계 그림 : 남 파랑 · 여 분홍 · 빈자리 ✕ */
+.mini-map.big { width: 340px; }
+.mini-grid i { font-style: normal; font-size: 10px; display: flex; align-items: center; justify-content: center; color: #3b2a14; font-weight: 700; }
+body .mini-grid i.on.boy, .mini-legend .lg.boy { background: #7fb6f5 !important; }
+body .mini-grid i.on.girl, .mini-legend .lg.girl { background: #ff9fc4 !important; }
+.mini-grid i.same { box-shadow: inset 0 0 0 2px #8a6a45; }
+.mini-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 12px; color: #6b4b2a; max-width: 340px; }
+.mini-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.mini-legend .lg { display: inline-block; width: 14px; height: 10px; border: 1px solid #8a6a45; }
+.mini-legend .lg.on { background: var(--yellow, #ffd84d); }
+.mini-legend .lg.fix { background: var(--orange, #ff9f43); }
