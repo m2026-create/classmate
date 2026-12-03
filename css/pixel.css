@@ -312,3 +312,49 @@ body.has-ban .stage { max-width: 920px; }
 .pick.dev.on{background:#c6f1bd !important;border-color:#3d9a3a !important;color:#1e5a1c}
 .pick.dev:not(.on){opacity:.85}
 .day-head{font-size:18px}
+
+/* ===== 🎤 발표 관리 ===== */
+.pz-pay { position: sticky; top: 6px; z-index: 5; margin-bottom: 10px; }
+.pz-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.pz-stage { padding: 22px 16px; }
+.pz-box { min-height: 170px; display: flex; align-items: center; justify-content: center; margin-bottom: 14px; }
+.pz-box.spin { animation: pz-shake .26s steps(3); }
+@keyframes pz-shake { 33% { transform: translateX(-6px); } 66% { transform: translateX(6px); } }
+.pz-ready { font-size: 18px; line-height: 1.8; }
+.pz-ready b { font-size: 26px; }
+.pz-win { padding: 14px 30px; background: #fff; box-shadow: inset 0 0 0 4px var(--ink, #3b2416); animation: pz-pop .35s steps(4); }
+.pz-win.m { background: #dcecff; } .pz-win.f { background: #ffe3ee; }
+.pz-name { font-size: 64px; font-weight: 700; line-height: 1.2; font-family: var(--font-title, inherit); }
+@keyframes pz-pop { from { transform: scale(.4); } to { transform: scale(1); } }
+.pz-big { display: inline-flex; align-items: center; gap: 12px; font: inherit; font-size: 30px; font-weight: 700; padding: 16px 44px; cursor: pointer; color: #fff;
+  background: #ff7aa2; border: 0; box-shadow: inset 0 0 0 4px #3b2416, 0 6px 0 #3b2416; clip-path: var(--step, none); }
+.pz-big:active { transform: translateY(4px); box-shadow: inset 0 0 0 4px #3b2416, 0 2px 0 #3b2416; }
+.pz-big:disabled { opacity: .5; cursor: default; }
+.pz-next { font-size: 18px; margin: 12px 0 6px; }
+.pz-m { color: #2f6fc4; } .pz-f { color: #d0477a; }
+.pz-wait { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pz-chip { padding: 4px 10px; font-size: 14px; background: #fff; box-shadow: inset 0 0 0 2px #c9a77c; }
+.pz-chip.m { background: #dcecff; } .pz-chip.f { background: #ffe3ee; } .pz-chip.done { opacity: .4; text-decoration: line-through; } .pz-chip.r { background: #fff8e1; }
+.pz-self .pick { position: relative; }
+.pz-s.m { background: #eef6ff; } .pz-s.f { background: #fff0f5; } .pz-s.rest { opacity: .65; }
+.pz-cnt { font-size: 13px; margin-top: 2px; }
+.pz-u { position: absolute; top: 2px; left: 4px; font-size: 11px; color: #3b8a32; font-weight: 700; }
+.pz-minus { position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; border: 2px solid #8a6a45; background: #fff; font: inherit; font-weight: 700; cursor: pointer; line-height: 1; }
+.pz-bars { margin: 10px 0; }
+.pz-bar { display: grid; grid-template-columns: 130px 1fr 34px 80px; gap: 8px; align-items: center; padding: 3px 0; font-size: 14px; }
+.pz-bn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .pz-bn.m { color: #2f6fc4; } .pz-bn.f { color: #d0477a; }
+.pz-bt { display: flex; height: 14px; background: #f3e6cf; box-shadow: inset 0 0 0 2px #c9a77c; }
+.pz-bt i { display: block; height: 100%; } .pz-bt i.d { background: #ffd23f; } .pz-bt i.s { background: #6cc35f; }
+.pz-rec { border-top: 2px dashed #e0c9a5; padding: 8px 0; } .pz-rec summary { cursor: pointer; }
+.pz-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.pz-mode { text-align: left; font: inherit; padding: 12px 14px; background: #fff; border: 0; box-shadow: inset 0 0 0 3px #c9a77c; cursor: pointer; }
+.pz-mode.on { background: #fff3b0; box-shadow: inset 0 0 0 3px #d99a12; } .pz-mode small { display: block; margin-top: 4px; color: #6b4b2a; }
+.pz-confetti { position: fixed; inset: 0; pointer-events: none; z-index: 9998; overflow: hidden; }
+.pz-confetti i { position: absolute; top: -20px; width: 10px; height: 14px; animation: pz-fall 2.2s linear forwards; }
+@keyframes pz-fall { to { transform: translateY(110vh) rotate(540deg); } }
+@media (max-width: 640px) { .pz-name { font-size: 42px; } .pz-bar { grid-template-columns: 90px 1fr 28px; } .pz-bar .small { display: none; } }
+
+/* 🏅 임무 완료 도장 */
+.stamp-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.stamp{display:inline-flex;flex-direction:column;align-items:center;font-size:30px;line-height:1;padding:6px 8px;background:#fff;box-shadow:inset 0 0 0 3px #3d9a3a;animation:pz-pop .3s steps(3)}
+.stamp small{font-size:11px;margin-top:3px;color:#1e5a1c}
