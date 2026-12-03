@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="robots" content="noindex, nofollow">
+<title>자리 바꾸기 · 우리반 학급 허브</title>
+<link rel="stylesheet" href="seat/fonts/jua.css">
+<link rel="stylesheet" href="seat/style.css">
+<link rel="stylesheet" href="seat/seat-pixel.css">
+</head>
+<body class="theme-fresh">
+  <!-- 원래 '자리바꾸기' 프로그램(선생님 전용)을 학급 허브에 맞게 옮겼어요 -->
+  <div id="app">
+    <header class="topbar">
+      <a class="brand" href="teacher.html" title="선생님 관리실로"><span class="back">◀</span><span class="ic">🪑</span><span>자리바꾸기</span></a>
+      <nav id="nav">
+        <button data-act="nav" data-page="classroom">🏫 교실 자리 정하기</button>
+        <button data-act="nav" data-page="bus">🚌 버스 자리 정하기</button>
+        <button data-act="nav" data-page="lab">🔬 교과실 정하기</button>
+        <span class="nav-sep"></span>
+        <button data-act="nav" data-page="roster">학생 명단</button>
+        <button data-act="nav" data-page="relation">친구 관계</button>
+        <button data-act="nav" data-page="history">배치 기록</button>
+        <button data-act="nav" data-page="settings">설정</button>
+      </nav>
+    </header>
+    <main id="main"><div class="seat-loading">불러오는 중… ⏳</div></main>
+  </div>
+
+  <div id="board" hidden>
+    <div class="board-toolbar" id="board-toolbar"></div>
+    <div class="board-stage" id="board-stage"></div>
+    <button class="big-start" id="big-start" data-act="pStart" hidden>🎲 결과 보기</button>
+    <div class="float-btns">
+      <button class="round-btn" id="btn-fs" data-act="bFs" title="전체 화면 (F11)"></button>
+      <button class="round-btn" id="btn-view" data-act="bView" title="학생 시점 / 교사 시점 바꾸기"></button>
+      <button class="round-btn" id="btn-tools" data-act="pToolbar" title="버튼 보이기 / 숨기기" hidden>🛠</button>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script src="config.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/vendor/xlsx.full.min.js"></script>
+  <script src="seat/seating.js"></script>
+  <script src="seat/excel.js"></script>
+  <script src="seat/seat-api.js"></script>
+  <script src="seat/app.js"></script>
+</body>
+</html>
