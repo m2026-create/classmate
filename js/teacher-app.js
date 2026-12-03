@@ -3,7 +3,21 @@
    ===================================================================== */
 (function () {
   const esc = C.esc;
-  let D = null, poll = null, dirty = false;
+  let D = null, poll = null, dirty = false, gotState = false;
+  // ⚡ 지난 자료를 이 기기에 잠깐 기억 → 들어오자마자 화면을 그리고, 바뀐 것만 서버에서 받아요 (잠그기 하면 지워요)
+  const CK = "hub.tcache";
+  const saveCache = (() => { let t = 0; return () => { clearTimeout(t); t = setTimeout(() => { try { if (D && C.tTok()) localStorage.setItem(CK, JSON.stringify({ tok: C.tTok().slice(-12), D })); } catch (e) {} }, 400); }; })();
+  const loadCache = () => { try { const c = JSON.parse(localStorage.getItem(CK) || "null"); return c && c.tok === C.tTok().slice(-12) ? c.D : null; } catch (e) { return null; } };
+  const dropCache = () => { try { localStorage.removeItem(CK); } catch (e) {} };
+  function merge(r) {
+    if (!r || r.unchanged) return false;
+    if (r.partial && D) { Object.keys(r).forEach((k) => { if (k !== "partial") D[k] = r[k]; }); }
+    else D = r;
+    saveCache();
+    return true;
+  }
+  C.tvProvider = () => (D && D.tv ? D.tv : null);
+  C.onState = (st) => { if (merge(st)) gotState = true; };
 
   /* 모듈들이 쓰는 도구 모음 */
   const ctx = {
@@ -18,9 +32,20 @@
     render: () => render(),
     go: (id) => go(id),
     // 서버에 바꾸기 요청 → 새로 불러오기 → 다시 그리기
+    // 기다리지 않고 보내기 (화면은 모듈이 먼저 바꿔 둠) → 끝나면 진짜 자료로 다시 그리기
+    send: async (action, data) => {
+      gotState = false;
+      try {
+        const r = await C.T(action, data);
+        if (!gotState) await refresh(true);
+        if (canRedraw()) { const y = window.scrollY; render(); window.scrollTo(0, y); }
+        return r;
+      } catch (e) { C.err(e); await refresh(true); render(); throw e; }
+    },
     act: (btn, action, data, okMsg) => C.busy(btn, async () => {
+      gotState = false;
       const r = await C.T(action, data);
-      await refresh(true);
+      if (!gotState) await refresh(true); // (보통은 저장할 때 바뀐 자료가 같이 와서 다시 묻지 않아요)
       render();
       const m = typeof okMsg === "function" ? okMsg(r) : okMsg;
       if (m) C.toast(m, "ok");
@@ -30,10 +55,14 @@
   window.TeacherCtx = ctx;
 
   async function boot() {
-    C.onAuthLost = () => { stopPoll(); login(); };
+    C.onAuthLost = () => { stopPoll(); dropCache(); D = null; login(); };
     try { await C.ready(); } catch (e) { return C.err(e); }
     C.modeBadge();
-    if (C.tTok() && (await refresh(true))) return startHub();
+    if (C.tTok()) {
+      const c = loadCache();
+      if (c) { D = c; startHub(); refresh(false).then((ch) => { if (ch && canRedraw()) render(); }); return; }
+      if (await refresh(true)) return startHub();
+    }
     login();
   }
 
@@ -76,10 +105,8 @@
 
   async function refresh(force) {
     try {
-      const r = await C.T("tState", { since: force || !D ? -1 : D.version });
-      if (r.unchanged) return false;
-      D = r;
-      return true;
+      const r = await C.T("tState", { since: force || !D ? -1 : D.version, tv: D && D.tv ? D.tv : null });
+      return merge(r);
     } catch (e) { if (e.code !== "AUTH_T") C.err(e); return false; }
   }
 
@@ -93,7 +120,7 @@
     poll = setInterval(async () => {
       if (document.hidden || !D) return;
       if ((await refresh(false)) && canRedraw()) { const y = window.scrollY; render(); window.scrollTo(0, y); }
-    }, 8000);
+    }, 5000); // (바뀐 게 없으면 숫자 하나만 확인 → 가벼워요)
   }
   function stopPoll() { if (poll) clearInterval(poll); poll = null; }
   function canRedraw() {
@@ -113,7 +140,7 @@
       : C.frame({ icon: "star", title: C.title2("선생님", "관리실"), ribbon: esc(D.settings.className || "우리 반") + " 학급 허브 · 버튼을 눌러 관리해요", actions });
     dirty = false;
     el.oninput = el.onchange = (e) => { if (e.target.matches("input:not([type=checkbox]), textarea, select")) dirty = true; };
-    C.$("#tOut").onclick = () => { C.setTTok(""); stopPoll(); D = null; location.hash = ""; login(); };
+    C.$("#tOut").onclick = () => { C.setTTok(""); dropCache(); stopPoll(); D = null; location.hash = ""; login(); };
     C.$("#tRef").onclick = (e) => C.busy(e.target, async () => { await refresh(true); render(); C.toast("🔄 새로 불러왔어요"); });
     C.$$("[data-home]").forEach((b) => (b.onclick = () => go("")));
     if (mod && mod.teacher) { mod.teacher.render(el, ctx); window.scrollTo(0, 0); return; }

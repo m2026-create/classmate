@@ -12,6 +12,9 @@
   };
   const weekdays = (from, to) => { let n = 0; for (let t = from, d = C.dayStr(from), end = C.dayStr(to), g = 0; d <= end && g < 400; g++) { const w = new Date(d + "T12:00:00Z").getUTCDay(); if (w && w < 6) n++; t += 864e5; d = C.dayStr(t); } return n; };
   const nl2br = (t) => esc(t || "").replace(/\n/g, "<br>");
+  const MK = [["good", "👍", "잘했어요"], ["bad", "👎", "아쉬워요"], ["vbad", "⛔", "매우 못함"]];
+  const markIcon = (m) => (m.veryBad ? "⛔" : "") + (m.score > 0 ? "👍".repeat(m.score) : m.score < 0 ? "👎".repeat(-m.score) : "");
+  const markEffect = (m) => [m.veryBad ? "지원할 수 없어요" : "", m.score >= 2 ? "지원하면 꼭 돼요" : m.score === 1 ? "확률 2배" : m.score === -1 ? "확률 절반" : m.score <= -2 ? "이 역할은 안 돼요" : ""].filter(String).join(" · ");
 
   /* =================== 선생님 =================== */
   function teacher(el, ctx) {
@@ -41,7 +44,7 @@
         '<div class="cards mt">' + roles.map((r, i) => '<div class="pcard ' + COLORS[i % 6] + '" style="padding:14px"><b>' + esc(r.name) + '</b><div class="row mt">' +
           (asg.filter((a) => a.roleId === r.id).map((a) => '<span class="tag">' + esc(ctx.sName(a.sid)) + "</span>").join("") || '<span class="muted small">없음</span>') + "</div></div>").join("") + "</div>" +
         '<div class="row mt"><button class="pbtn green lg" id="finish">🏁 역할 완료하기 (포인트 지급)</button><button class="pbtn lg" id="start2">🚀 새 역할배정 시작하기</button>' + (t ? '<button class="pbtn white md" id="edT">기간 고치기</button>' : "") + "</div>" +
-        '<p class="small">\'역할 완료하기\'나 \'새 역할배정 시작하기\'를 누르면 이번 역할의 기본 포인트와 평가 포인트를 학생마다 지급하고, 학생 메시지로 알려요.</p></div>';
+        '<p class="small">\'역할 완료하기\'나 \'새 역할배정 시작하기\'를 누르면 학생마다 👍·👎·⛔로 평가하고, 이번 역할의 기본 포인트를 지급해 학생 메시지로 알려요.</p></div>';
     } else {
       top = '<div class="pcard sky"><h2>🚀 역할배정 시작하기</h2><p>시작하면 모든 학생 화면에 <b>역할 지원하기</b> 버튼이 생겨요. 학생들이 1·2·3지망을 고르면 <b>배정하기</b>를 눌러 주세요.</p>' +
         '<div class="grid2" style="gap:10px"><div class="field"><label>이름</label><input class="pinput" id="tt" maxlength="30" placeholder="예) 12월 1인 1역할"></div><div></div>' +
@@ -54,58 +57,47 @@
       roles.map((r) => '<tr data-id="' + esc(r.id) + '"><td><b>' + esc(r.name) + '</b></td><td><input class="pinput sm" type="number" min="0" max="999" name="basePt" value="' + (r.basePt || 0) + '" style="width:84px"></td>' +
         '<td><input class="pinput sm" type="number" min="0" max="99" name="dailyPt" value="' + (r.dailyPt || 0) + '" style="width:84px"></td><td><textarea class="pinput sm" name="rule" maxlength="300" style="min-height:104px;width:100%;line-height:1.6">' + esc(r.rule || "") + "</textarea></td></tr>").join("") +
       '</tbody></table></div><div class="row mt"><button class="pbtn" id="savePts">저장</button><span class="small">완료 ' + pt + "는 학생이 누르면 바로 들어가요. 0이면 주지 않아요.</span></div></div>";
-    // 평가지표
-    const cr = D.criteria;
-    const crit = '<div class="sec-title">' + PX.svg("star") + "역할 수행 평가지표</div>" +
-      '<div class="pcard paper"><p class="small">역할 기간이 끝날 때 선생님이 학생마다 점수를 매겨요. 점수만큼 ' + pt + '를 더 줘요.</p><div id="crit">' +
-      (cr.length ? cr : [{ name: "", max: 5 }]).map((c) => '<div class="row mb crow"><input class="pinput sm grow" name="cn" maxlength="30" value="' + esc(c.name) + '" placeholder="예) 빠짐없이 역할을 했어요"><span class="small">최대</span><input class="pinput sm" name="cm" type="number" min="1" max="100" value="' + c.max + '" style="width:80px"><button class="pbtn sm white" data-delc>빼기</button></div>').join("") +
-      '</div><div class="row"><button class="pbtn sm white" id="addC">➕ 지표 더하기</button><button class="pbtn sm" id="saveC">저장</button></div></div>';
-    // 수행 평가
-    let ev = "";
-    if (asg.length && cur && cur.status === "active") {
-      const days = cur.assignedAt ? weekdays(cur.assignedAt, Date.now()) : 0;
-      ev = '<div class="sec-title">' + PX.svg("trophy") + "수행 평가 (이번 역할 기간)</div><div class=\"pcard paper\">" + (cr.length ? "" : '<p class="small">위에서 평가지표를 먼저 만들어 주세요.</p>') +
-        '<div class="scroll"><table class="ptable" id="evtab"><thead><tr><th>학생</th><th>역할</th><th>완료한 날<div class="small">평일 ' + days + "일 중</div></th>" + cr.map((c) => "<th>" + esc(c.name) + '<div class="small">최대 ' + c.max + "</div></th>").join("") + '<th class="num">평가 합계</th></tr></thead><tbody>' +
-        asg.slice().sort((a, b) => (ctx.stu(a.sid) || {}).num - (ctx.stu(b.sid) || {}).num).map((a) => {
-          const r = D.roles.find((x) => x.id === a.roleId) || {};
-          const done = new Set(D.roleLogs.filter((l) => l.kind === "done" && l.termId === cur.id && l.sid === a.sid).map((l) => l.date)).size;
-          const e = D.evals.find((x) => x.termId === cur.id && x.sid === a.sid);
-          const sc = e ? JSON.parse(e.scores || "[]") : [];
-          return '<tr data-sid="' + esc(a.sid) + '" data-rid="' + esc(a.roleId) + '"><td>' + esc(ctx.sName(a.sid)) + "</td><td>" + esc(r.name || "") + "</td><td>" + done + "일" + (days ? ' <span class="small muted">(' + Math.min(100, Math.round((done * 100) / days)) + "%)</span>" : "") + "</td>" +
-            cr.map((c, i) => '<td><input class="pinput sm sc" type="number" min="0" max="' + c.max + '" value="' + (sc[i] != null ? sc[i] : "") + '" style="width:70px"></td>').join("") + '<td class="num"><b class="sum">0</b></td></tr>';
-        }).join("") + "</tbody></table></div>" + (cr.length ? '<div class="row mt"><button class="pbtn" id="saveE">평가 저장</button><span class="small">저장한 점수는 \'역할 완료하기\' 때 함께 지급돼요.</span></div>' : "") + "</div>";
-    }
+    // 학생별 역할 평가 (👍·👎·⛔) : 역할 완료할 때 매기고, 여기서 고치거나 ⛔를 풀어요
+    const marks = D.marks.filter((m) => (m.score || m.veryBad) && ctx.stu(m.sid) && D.roles.some((r) => r.id === m.roleId));
+    const ev = '<div class="sec-title">' + PX.svg("star") + "역할 평가 (👍 잘했어요 · 👎 아쉬워요 · ⛔ 매우 못함)</div>" +
+      '<div class="pcard paper"><p class="small">평가는 <b>역할 완료하기</b>를 누를 때 학생마다 아이콘으로 매겨요. 다음 배정에서 <b>그 역할에 지원했을 때</b>만 영향을 줘요.<br>' +
+      "👍 1개 : 뽑힐 확률 2배 · 👍👍 : 꼭 돼요 · 👎 1개 : 확률 절반 · 👎👎 : 그 역할은 안 돼요 (👍와 👎는 하나씩 서로 지워져요)<br>👍👍·👎👎로 혜택이나 불이익을 받으면 평가는 다시 0이 돼요. ⛔는 선생님이 풀기 전까지 그 역할에 지원할 수 없어요.</p>" +
+      (marks.length ? '<div class="scroll"><table class="ptable" id="mtab"><thead><tr><th>학생</th><th>역할</th><th>평가</th><th>배정에 주는 영향</th><th></th></tr></thead><tbody>' +
+        marks.sort((a, b) => (ctx.stu(a.sid).num - ctx.stu(b.sid).num)).map((m) => '<tr data-sid="' + esc(m.sid) + '" data-rid="' + esc(m.roleId) + '"><td>' + esc(ctx.sName(m.sid)) + "</td><td>" + esc((D.roles.find((r) => r.id === m.roleId) || {}).name || "") + '</td><td style="font-size:20px">' + markIcon(m) + '</td><td class="small">' + markEffect(m) + "</td><td style=\"white-space:nowrap\">" +
+          (m.veryBad ? '<button class="pbtn sm yellow" data-mk="unblock">⛔ 풀기</button> ' : "") + (m.score ? '<button class="pbtn sm white" data-mk="zero">평가 0으로</button>' : "") + "</td></tr>").join("") + "</tbody></table></div>"
+        : '<div class="empty">아직 평가가 없어요.</div>') + "</div>";
     // 지난 기간
     const past = D.terms.filter((t) => t.status === "done").sort((a, b) => b.closedAt - a.closedAt);
     const hist = past.length ? '<div class="sec-title">' + PX.svg("clip") + "지난 역할 기간</div>" + '<div class="pcard paper"><table class="ptable"><thead><tr><th>이름</th><th>기간</th><th class="num">인원</th><th class="num">지급한 ' + pt + "</th><th></th></tr></thead><tbody>" +
-      past.map((t) => { const res = JSON.parse(t.result || "{}"), mem = res.members || []; return "<tr><td>" + esc(t.title) + '</td><td class="small">' + esc(t.startDate || "") + " ~ " + C.dayStr(t.closedAt) + '</td><td class="num">' + mem.length + '</td><td class="num">' + C.num(mem.reduce((s, m) => s + m.base + m.eval, 0)) + '</td><td><button class="pbtn sm white" data-past="' + esc(t.id) + '">자세히</button></td></tr>'; }).join("") + "</tbody></table></div>" : "";
+      past.map((t) => { const res = JSON.parse(t.result || "{}"), mem = res.members || []; return "<tr><td>" + esc(t.title) + '</td><td class="small">' + esc(t.startDate || "") + " ~ " + C.dayStr(t.closedAt) + '</td><td class="num">' + mem.length + '</td><td class="num">' + C.num(mem.reduce((s, m) => s + m.base, 0)) + '</td><td><button class="pbtn sm white" data-past="' + esc(t.id) + '">자세히</button></td></tr>'; }).join("") + "</tbody></table></div>" : "";
 
-    el.innerHTML = top + pts + crit + ev + hist;
+    el.innerHTML = top + pts + ev + hist;
 
     // --- 동작
-    const sumRow = (tr) => { let s = 0; C.$$(".sc", tr).forEach((x, i) => (s += Math.max(0, Math.min(cr[i].max, +x.value || 0)))); tr.querySelector(".sum").textContent = s; };
-    C.$$("#evtab tbody tr").forEach(sumRow);
-    if (C.$("#evtab")) C.$("#evtab").oninput = (e) => { const tr = e.target.closest("tr"); if (tr) sumRow(tr); };
-    if (C.$("#saveE")) C.$("#saveE").onclick = (e) => ctx.act(e.target, "evalSave", { termId: cur.id, list: C.$$("#evtab tbody tr").map((tr) => ({ sid: tr.dataset.sid, roleId: tr.dataset.rid, scores: C.$$(".sc", tr).map((x, i) => Math.max(0, Math.min(cr[i].max, +x.value || 0))) })) }, "⭐ 평가를 저장했어요");
     C.$("#savePts").onclick = (e) => ctx.act(e.target, "rolePoints", { list: C.$$("#ptab tbody tr").map((tr) => ({ id: tr.dataset.id, basePt: tr.querySelector("[name=basePt]").value, dailyPt: tr.querySelector("[name=dailyPt]").value, rule: tr.querySelector("[name=rule]").value })) }, "💰 역할별 포인트를 저장했어요");
-    C.$("#addC").onclick = () => { const d = document.createElement("div"); d.className = "row mb crow"; d.innerHTML = '<input class="pinput sm grow" name="cn" maxlength="30" placeholder="예) 친구들에게 친절했어요"><span class="small">최대</span><input class="pinput sm" name="cm" type="number" min="1" max="100" value="5" style="width:80px"><button class="pbtn sm white" data-delc>빼기</button>'; C.$("#crit").appendChild(d); d.querySelector("input").focus(); };
-    C.$("#crit").onclick = (e) => { if (e.target.closest("[data-delc]")) e.target.closest(".crow").remove(); };
-    C.$("#saveC").onclick = (e) => ctx.act(e.target, "criteriaSave", { criteria: C.$$("#crit .crow").map((r) => ({ name: r.querySelector("[name=cn]").value, max: r.querySelector("[name=cm]").value })) }, "📏 평가지표를 저장했어요");
-    const startNew = async (btn, base) => {
+    if (C.$("#mtab")) C.$("#mtab").onclick = (e) => {
+      const b = e.target.closest("[data-mk]"); if (!b) return;
+      const tr = b.closest("tr"), data = { sid: tr.dataset.sid, roleId: tr.dataset.rid };
+      if (b.dataset.mk === "unblock") data.veryBad = false; else data.score = 0;
+      ctx.act(b, "markSet", data, b.dataset.mk === "unblock" ? "⛔를 풀었어요. 이제 지원할 수 있어요" : "평가를 0으로 돌렸어요");
+    };
+    const startNew = async (btn, pay) => {
+      const base = pay ? pay.base : undefined;
       const v = base === undefined ? { title: C.$("#tt").value, startDate: C.$("#ts").value, endDate: C.$("#te").value }
         : await C.form("🚀 새 역할배정 시작하기", '<div class="field"><label>이름</label><input class="pinput" name="title" maxlength="30" placeholder="예) 1월 1인 1역할"></div><div class="grid2" style="gap:10px"><div class="field"><label>시작 날짜</label><input class="pinput" type="date" name="startDate" value="' + C.today() + '"></div><div class="field"><label>끝 날짜</label><input class="pinput" type="date" name="endDate"></div></div>', "지원 받기 시작");
       if (!v) return;
-      ctx.act(btn, "termStart", Object.assign(v, { base: base || {} }), (r) => (r.paid.length ? "💰 " + r.paid.length + "명에게 역할 포인트 지급 · " : "") + "📢 역할 지원 받기 시작!");
+      ctx.act(btn, "termStart", Object.assign(v, { base: base || {}, marks: pay ? pay.marks : {} }), (r) => (r.paid.length ? "💰 " + r.paid.length + "명에게 역할 포인트 지급 · " : "") + "📢 역할 지원 받기 시작!");
     };
     if (C.$("#start")) C.$("#start").onclick = (e) => startNew(e.target);
-    if (C.$("#start2")) C.$("#start2").onclick = async (e) => { const b = e.target, base = await payout(ctx, cur, "새 역할배정 시작하기", "지급하고 다음으로"); if (base) startNew(b, base); };
-    if (C.$("#finish")) C.$("#finish").onclick = async (e) => { const b = e.target, base = await payout(ctx, cur, "역할 완료하기", "지급하고 끝내기"); if (base) ctx.act(b, "termFinish", { base }, (r) => "🏁 역할 완료! " + r.paid.length + "명에게 포인트를 지급했어요"); };
+    if (C.$("#start2")) C.$("#start2").onclick = async (e) => { const b = e.target, pay = await payout(ctx, cur, "새 역할배정 시작하기", "평가·지급하고 다음으로"); if (pay) startNew(b, pay); };
+    if (C.$("#finish")) C.$("#finish").onclick = async (e) => { const b = e.target, pay = await payout(ctx, cur, "역할 완료하기", "평가·지급하고 끝내기"); if (pay) ctx.act(b, "termFinish", pay, (r) => "🏁 역할 완료! " + r.paid.length + "명에게 포인트를 지급했어요"); };
     if (C.$("#assign")) C.$("#assign").onclick = async (e) => {
       const b = e.target;
       if (!(await C.confirm("지원을 마감하고 1·2·3지망 순서로 배정할까요?\n자리보다 지원자가 많으면 추첨해요.", "배정하기"))) return;
       ctx.act(b, "termAssign", {}, (r) => {
         setTimeout(() => C.alert("🎲 배정 완료!\n1지망 " + r.byChoice[1] + "명 · 2지망 " + r.byChoice[2] + "명 · 3지망 " + r.byChoice[3] + "명 · 남은 자리 " + r.byChoice[0] + "명" +
-          (r.none.length ? "\n자리가 모자라 역할이 없는 학생 " + r.none.length + "명" : "") + (r.short.length ? "\n성비를 못 맞춘 자리: " + r.short.join(", ") : "")), 300);
+          (r.none.length ? "\n자리가 모자라 역할이 없는 학생 " + r.none.length + "명" : "") + (r.short.length ? "\n성비를 못 맞춘 자리: " + r.short.join(", ") : "") +
+          (r.sure ? "\n👍👍 평가로 꼭 된 학생 " + r.sure + "명" : "") + (r.stopped ? "\n👎👎 평가로 그 역할에서 빠진 학생 " + r.stopped + "명" : "")), 300);
         return "📋 " + r.assigned + "명 배정!";
       });
     };
@@ -118,29 +110,41 @@
       const p = e.target.closest("[data-past]");
       if (!p) return;
       const t = D.terms.find((x) => x.id === p.dataset.past), res = JSON.parse(t.result || "{}");
-      C.modal("<h3>" + esc(t.title) + '</h3><p class="small">' + esc(t.startDate || "") + " ~ " + C.dayStr(t.closedAt) + " · 평일 " + (res.days || 0) + '일</p><div class="scroll"><table class="ptable"><thead><tr><th>학생</th><th>역할</th><th class="num">완료한 날</th><th class="num">기본</th><th class="num">평가</th></tr></thead><tbody>' +
-        (res.members || []).sort((a, b) => a.num - b.num).map((m) => "<tr><td>" + m.num + " " + esc(m.name || "") + "</td><td>" + esc(m.role) + '</td><td class="num">' + m.done + '</td><td class="num plus">+' + m.base + '</td><td class="num plus">+' + m.eval + "</td></tr>").join("") +
+      C.modal("<h3>" + esc(t.title) + '</h3><p class="small">' + esc(t.startDate || "") + " ~ " + C.dayStr(t.closedAt) + " · 평일 " + (res.days || 0) + '일</p><div class="scroll"><table class="ptable"><thead><tr><th>학생</th><th>역할</th><th class="num">완료한 날</th><th class="num">기본</th><th>평가</th></tr></thead><tbody>' +
+        (res.members || []).sort((a, b) => a.num - b.num).map((m) => "<tr><td>" + m.num + " " + esc(m.name || "") + "</td><td>" + esc(m.role) + '</td><td class="num">' + m.done + '</td><td class="num plus">+' + m.base + '</td><td>' + ({ good: "👍", bad: "👎", vbad: "⛔" }[m.mark] || "") + "</td></tr>").join("") +
         '</tbody></table></div><div class="row end mt"><button class="pbtn md" data-close="ok">닫기</button></div>', { wide: true });
     };
   }
 
-  // 지급 미리보기 : 학생마다 기본 포인트를 고칠 수 있어요 (빼려면 0)
+  // 역할 완료 : 학생마다 평가(👍·👎·⛔) + 기본 포인트 확인
   async function payout(ctx, t, title, ok) {
     await ctx.refresh();
-    const D = ctx.D, cr = D.criteria, pt = esc(ctx.pt());
+    const D = ctx.D, pt = esc(ctx.pt());
     const rows = D.assigns.slice().sort((a, b) => (ctx.stu(a.sid) || {}).num - (ctx.stu(b.sid) || {}).num).map((a) => {
       const r = D.roles.find((x) => x.id === a.roleId) || {};
-      const e = t && D.evals.find((x) => x.termId === t.id && x.sid === a.sid), sc = e ? JSON.parse(e.scores || "[]") : [];
-      const evPt = cr.reduce((s, c, i) => s + Math.max(0, Math.min(c.max, sc[i] || 0)), 0);
+      const m = D.marks.find((x) => x.sid === a.sid && x.roleId === a.roleId) || {};
       const done = t ? new Set(D.roleLogs.filter((l) => l.kind === "done" && l.termId === t.id && l.sid === a.sid).map((l) => l.date)).size : 0;
-      return { a, r, evPt, done };
+      return { a, r, m, done };
     });
-    return C.modal("<h3>🏁 " + title + '</h3><p class="small">학생마다 지급할 기본 ' + pt + "를 확인해요. 역할을 하지 않은 학생은 0으로 바꿔요. 평가 " + pt + "는 '수행 평가'에서 저장한 점수예요.</p>" +
-      '<div class="scroll" style="max-height:52vh;overflow:auto"><table class="ptable"><thead><tr><th>학생</th><th>역할</th><th class="num">완료한 날</th><th>기본 ' + pt + '</th><th class="num">평가 ' + pt + "</th></tr></thead><tbody>" +
-      rows.map((x) => '<tr data-sid="' + esc(x.a.sid) + '"><td>' + esc(ctx.sName(x.a.sid)) + "</td><td>" + esc(x.r.name || "") + '</td><td class="num">' + x.done + '</td><td><input class="pinput sm bp" type="number" min="0" max="999" value="' + (x.r.basePt || 0) + '" style="width:84px"></td><td class="num">' + x.evPt + "</td></tr>").join("") +
-      '</tbody></table></div><p class="small">지급한 뒤 배정은 비워지고, 학생들에게 메시지가 가요.</p><div class="row end mt"><button class="pbtn white md" data-close="no">취소</button><button class="pbtn green md" data-close="ok">' + ok + "</button></div>", {
+    const btns = '<span class="mk-pick">' + MK.map((k) => '<button type="button" class="mkb" data-v="' + k[0] + '" title="' + k[2] + '">' + k[1] + "</button>").join("") + "</span>";
+    return C.modal("<h3>🏁 " + title + '</h3><p class="small">학생마다 이번 역할을 평가해요. 아이콘을 다시 누르면 지워져요. 역할을 하지 않은 학생은 기본 ' + pt + "를 0으로 바꿔요.</p>" +
+      '<div class="row small mb">' + MK.map((k) => "<span>" + k[1] + " " + k[2] + "</span>").join(" · ") + "</div>" +
+      '<div class="scroll" style="max-height:56vh;overflow:auto"><table class="ptable"><thead><tr><th>학생</th><th>역할</th><th class="num">완료한 날</th><th>지금까지</th><th>평가</th><th>기본 ' + pt + "</th></tr></thead><tbody>" +
+      rows.map((x) => '<tr data-sid="' + esc(x.a.sid) + '"><td>' + esc(ctx.sName(x.a.sid)) + "</td><td>" + esc(x.r.name || "") + '</td><td class="num">' + x.done + '</td><td style="font-size:18px">' + (markIcon(x.m) || '<span class="muted small">-</span>') + "</td><td>" + btns +
+        '</td><td><input class="pinput sm bp" type="number" min="0" max="999" value="' + (x.r.basePt || 0) + '" style="width:80px"></td></tr>').join("") +
+      '</tbody></table></div><p class="small">평가는 다음 역할 배정에서 그 역할에 지원했을 때 확률에 반영돼요.</p><div class="row end mt"><button class="pbtn white md" data-close="no">취소</button><button class="pbtn green md" data-close="ok">' + ok + "</button></div>", {
       wide: true,
-      collect: (ov) => { const o = {}; C.$$("tr[data-sid]", ov).forEach((tr) => (o[tr.dataset.sid] = tr.querySelector(".bp").value)); return o; },
+      onOpen: (ov) => ov.addEventListener("click", (e) => {
+        const b = e.target.closest(".mkb"); if (!b) return;
+        const on = b.classList.contains("on");
+        C.$$(".mkb", b.parentNode).forEach((x) => x.classList.remove("on"));
+        if (!on) b.classList.add("on");
+      }),
+      collect: (ov) => {
+        const base = {}, marks = {};
+        C.$$("tr[data-sid]", ov).forEach((tr) => { base[tr.dataset.sid] = tr.querySelector(".bp").value; const on = tr.querySelector(".mkb.on"); if (on) marks[tr.dataset.sid] = on.dataset.v; });
+        return { base, marks };
+      },
     });
   }
 
@@ -151,9 +155,11 @@
     try { b = await C.S("roleBoard"); } catch (e) { return C.err(e); }
     if (b.phase !== "apply") { el.innerHTML = '<div class="empty">' + PX.svg("star") + "지금은 역할 지원 기간이 아니에요.</div>"; return; }
     const pt = esc(ctx.pt()), my = b.myApp || ["", "", ""];
-    const opt = (sel) => '<option value="">— 고르기 —</option>' + b.roles.map((r) => '<option value="' + esc(r.id) + '"' + (sel === r.id ? " selected" : "") + ">" + esc(r.name) + "</option>").join("");
+    const no = (id) => b.blocked.indexOf(id) >= 0;
+    const opt = (sel) => '<option value="">— 고르기 —</option>' + b.roles.map((r) => '<option value="' + esc(r.id) + '"' + (sel === r.id && !no(r.id) ? " selected" : "") + (no(r.id) ? " disabled" : "") + ">" + esc(r.name) + (no(r.id) ? " (지원할 수 없어요)" : "") + "</option>").join("");
     el.innerHTML = (b.term ? '<div class="pcard lemon mb center"><h2 style="margin:0">📢 ' + esc(b.term.title) + "</h2>" + (b.term.startDate || b.term.endDate ? '<div class="small mt">역할 기간 ' + esc(b.term.startDate || "") + " ~ " + esc(b.term.endDate || "") + "</div>" : "") + "</div>" : "") +
-      '<div class="cards">' + b.roles.map((r, i) => '<div class="pcard ' + COLORS[i % 6] + '"><div class="row">' + PX.svg(r.icon || "star").replace("<svg", '<svg style="width:48px;height:48px"') + '<h3 class="grow" style="margin:0">' + esc(r.name) + "</h3></div>" +
+      '<div class="cards">' + b.roles.map((r, i) => '<div class="pcard ' + COLORS[i % 6] + '" data-role="' + esc(r.id) + '"' + (no(r.id) ? ' style="opacity:.55"' : "") + '><div class="row">' + PX.svg(r.icon || "star").replace("<svg", '<svg style="width:48px;height:48px"') + '<h3 class="grow" style="margin:0">' + esc(r.name) + "</h3></div>" +
+        (no(r.id) ? '<div class="mt"><span class="tag gray">🔒 지금은 지원할 수 없어요</span></div>' : b.perks[r.id] ? '<div class="mt"><span class="tag" style="background:#fff3b0;box-shadow:inset 0 0 0 2px var(--lemon-d)">' + (b.perks[r.id] >= 2 ? "👍👍 지원하면 꼭 돼요!" : "👍 지원하면 뽑힐 확률이 높아요") + "</span></div>" : "") +
         '<div class="mt">' + esc(r.desc || "") + '</div><div class="row mt"><span class="tag">👥 ' + r.slots + "명</span><span class=\"tag\">" + ratio(r) + "</span></div>" +
         (r.basePt || r.dailyPt ? '<div class="row mt">' + (r.basePt ? '<span class="tag ok">기본 ' + r.basePt + " " + pt + "</span>" : "") + (r.dailyPt ? '<span class="tag ok">하루 완료 +' + r.dailyPt + "</span>" : "") + "</div>" : "") +
         (r.rule ? '<div class="small mt" style="background:rgba(255,255,255,.6);padding:8px 10px">' + nl2br(r.rule) + "</div>" : "") + "</div>").join("") + "</div>" +
@@ -192,7 +198,8 @@
     el.innerHTML = '<div class="empty">불러오는 중… ⏳</div>';
     let list;
     try { list = await C.S("notesList"); if (ctx.me.notes.length) { await C.S("notesRead"); ctx.me.notes = []; } } catch (e) { return C.err(e); }
-    el.innerHTML = list.length ? list.map((n) => '<div class="pcard ' + (n.read ? "paper" : "lemon") + ' mb row"><span class="grow">' + esc(n.text) + '</span><span class="small muted">' + C.fmt(n.at) + "</span></div>").join("")
+    // 오늘 온 메시지는 색을 다르게, 지난 메시지는 그대로
+    el.innerHTML = list.length ? list.map((n) => { const today = C.dayStr(n.at) === C.today(); return '<div class="pcard ' + (today ? "pink note-today" : "paper") + ' mb row" data-today="' + (today ? 1 : 0) + '">' + (today ? '<span class="tag" style="background:#fff">오늘</span>' : "") + '<span class="grow">' + esc(n.text) + '</span><span class="small muted">' + C.fmt(n.at) + "</span></div>"; }).join("")
       : '<div class="empty">' + PX.svg("letter") + "아직 메시지가 없어요.</div>";
   }
 
@@ -202,7 +209,7 @@
   Hub.register({ id: "roleapply", order: 24, icon: "trophy", color: "pink", title: "역할 지원하기",
     student: { order: 3, visible: (ctx) => ctx.me.phase === "apply", desc: (ctx) => (ctx.me.applied ? "지원 완료 · 바꿀 수 있어요" : "1·2·3지망을 골라요"), badge: (ctx) => (ctx.me.applied ? 0 : "!"), render: apply } });
   Hub.register({ id: "rolelist", order: 27, icon: "clip", color: "teal", title: "우리 반 역할",
-    student: { order: 6, desc: "누가 어떤 역할을 맡았는지 봐요", render: board } });
+    student: { order: 6, live: true, desc: "누가 어떤 역할을 맡았는지 봐요", render: board } });
   Hub.register({ id: "inbox", order: 28, icon: "letter", color: "lemon", title: "메시지",
-    student: { order: 2, desc: "선생님과 학급 허브의 알림", badge: (ctx) => ctx.me.notes.length, render: inbox } });
+    student: { order: 2, live: true, desc: "선생님과 학급 허브의 알림", badge: (ctx) => ctx.me.notes.length, render: inbox } });
 })();

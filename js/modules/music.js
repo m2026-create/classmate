@@ -6,6 +6,7 @@
   const SST = { pending: "📮 보냈어요", approved: "💌 뽑기 상자에 쏙", rejected: "📭 다음에 또 신청해요" }; // 학생용 (부드러운 말)
   const ST = { pending: ["⏳ 확인 중", "warn"], approved: ["✅ 승인", "ok"], rejected: ["🙅 거절", "bad"] };
   let filter = "pending";
+  const picked = new Set(); // 여러 개 골라서 한꺼번에 승인·거절
 
   function teacher(el, ctx) {
     const D = ctx.D, st = D.settings, pt = esc(ctx.pt());
@@ -14,12 +15,17 @@
     el.innerHTML =
       '<div class="grid2"><div class="pcard lemon"><h2>⚙️ 신청 방법</h2><div class="row"><span>신청 1곡 =</span><input class="pinput sm" id="price" type="number" min="0" value="' + st.musicPrice + '" style="width:90px"><span>' + pt + '</span></div>' +
       '<label class="check mt"><input type="checkbox" id="open" ' + (st.musicOpen ? "checked" : "") + "> 신청 받기</label>" +
-      '<p class="small">0으로 하면 무료예요. 거절하면 낸 ' + pt + '를 돌려줘요.</p><button class="pbtn sm" id="saveM">저장</button></div>' +
+      '<p class="small">0으로 하면 무료예요. 거절하면 낸 ' + pt + '를 돌려줘요.</p>' +
+      '<div class="row mt"><span>⏱ 한 곡</span><input class="pinput sm" id="lim" type="number" min="0" max="60" value="' + (st.musicLimit || 0) + '" style="width:70px"><span>분까지 (0 = 끝까지)</span></div>' +
+      '<label class="check"><input type="checkbox" id="auto" ' + (st.musicAuto ? "checked" : "") + '> 끝나면 자동으로 다음 편지 뽑기 (끄면 선생님이 뽑기)</label>' +
+      '<div class="mt"><button class="pbtn sm" id="saveM">저장</button></div></div>' +
       '<div class="pcard sky center"><h2>📺 교실 TV에서 뽑기</h2><p class="small">승인한 곡만 뽑기 상자에 들어가요.<br>뽑히면 화면을 반으로 나눠 사연과 음악이 나와요.</p>' +
       '<a class="pbtn yellow lg" href="play.html" target="_blank">' + PX.svg("tv") + ' 뽑기 화면 열기</a><div class="mt"><button class="pbtn sm white" id="rp">🔄 들은 곡 표시 지우기</button></div></div></div>' +
       '<div class="row mt">' + [["pending", "⏳ 대기"], ["approved", "✅ 승인(안 들음)"], ["played", "🎧 들은 곡"], ["rejected", "🙅 거절"], ["all", "📚 전체"]]
         .map((f) => '<button class="chip ' + (filter === f[0] ? "on" : "") + '" data-f="' + f[0] + '">' + f[1] + " " + D.music.filter((m) => match(m, f[0])).length + "</button>").join("") + "</div>" +
-      '<div class="mt">' + (list.map((m) => '<div class="pcard paper req" data-id="' + esc(m.id) + '"><a class="th" href="' + C.watch(m.videoId) + '" target="_blank" rel="noopener" title="유튜브에서 미리 듣기"><img alt="" loading="lazy" onerror="this.style.opacity=0" src="' + C.thumb(m.videoId) + '"></a>' +
+      (list.length ? '<div class="pcard sky mt row" id="bulkBar"><label class="check" style="margin:0"><input type="checkbox" id="pickAll"> 모두 고르기</label><b id="pickN" class="grow"></b>' +
+        '<button class="pbtn sm green" data-bulk="approved">✅ 고른 곡 승인</button><button class="pbtn sm white" data-bulk="rejected">🙅 고른 곡 거절 (환불)</button><button class="pbtn sm white" data-bulk="pending">⏳ 대기로</button></div>' : "") +
+      '<div class="mt">' + (list.map((m) => '<div class="pcard paper req" data-id="' + esc(m.id) + '"><label class="req-pick" title="고르기"><input type="checkbox" class="rp" ' + (picked.has(m.id) ? "checked" : "") + '></label><a class="th" href="' + C.watch(m.videoId) + '" target="_blank" rel="noopener" title="유튜브에서 미리 듣기"><img alt="" loading="lazy" onerror="this.style.opacity=0" src="' + C.thumb(m.videoId) + '"></a>' +
         "<div><h3>🎵 " + esc(m.title) + '</h3><div class="row small mb"><span>🙋 ' + esc(ctx.sName(m.sid)) + "</span><span>" + C.fmt(m.createdAt) + '</span><span class="tag ' + ST[m.status][1] + '">' + ST[m.status][0] + "</span>" + (m.played ? '<span class="tag">🎧 들은 곡</span>' : "") + (m.paid ? '<span class="tag">' + m.paid + " " + pt + "</span>" : "") + (m.note ? '<span class="tag bad">⚠️ ' + esc(m.note) + "</span>" : "") + "</div>" +
         '<div class="story">' + esc(m.story) + '</div><div class="row mt">' +
         (m.status !== "approved" ? '<button class="pbtn sm green" data-s="approved">✅ 승인</button>' : "") +
@@ -27,10 +33,28 @@
         (m.status !== "pending" ? '<button class="pbtn sm white" data-s="pending">⏳ 대기로</button>' : "") +
         (m.played ? '<button class="pbtn sm white" data-unplay>🔄 다시 뽑기 상자에</button>' : "") +
         '<button class="pbtn sm red" data-del>🗑️</button></div></div></div>').join("") || '<div class="empty">' + PX.svg("letter") + "없어요</div>") + "</div>";
-    C.$("#saveM").onclick = (e) => ctx.act(e.target, "settingsSave", { musicPrice: C.$("#price").value, musicOpen: C.$("#open").checked }, "저장했어요");
+    C.$("#saveM").onclick = (e) => ctx.act(e.target, "settingsSave", { musicPrice: C.$("#price").value, musicOpen: C.$("#open").checked, musicLimit: C.$("#lim").value, musicAuto: C.$("#auto").checked }, "저장했어요");
+    // 여러 개 고르기
+    const ids = list.map((m) => m.id);
+    [...picked].forEach((id) => { if (ids.indexOf(id) < 0) picked.delete(id); });
+    const upd = () => { if (C.$("#pickN")) C.$("#pickN").textContent = picked.size ? picked.size + "곡 골랐어요" : "곡을 골라요"; if (C.$("#pickAll")) C.$("#pickAll").checked = picked.size > 0 && picked.size === ids.length; };
+    upd();
+    el.onchange = (e) => {
+      if (e.target.id === "pickAll") { ids.forEach((id) => (e.target.checked ? picked.add(id) : picked.delete(id))); C.$$(".rp", el).forEach((x) => (x.checked = e.target.checked)); return upd(); }
+      if (e.target.classList.contains("rp")) { const id = e.target.closest(".req").dataset.id; e.target.checked ? picked.add(id) : picked.delete(id); upd(); }
+    };
     C.$("#rp").onclick = async (e) => { const b = e.target; if (await C.confirm("들은 곡 표시를 모두 지울까요?", "지우기")) ctx.act(b, "musicResetPlayed", {}, "🔄 지웠어요"); };
     el.onclick = async (e) => {
-      const f = e.target.closest("[data-f]"); if (f) { filter = f.dataset.f; teacher(el, ctx); return; }
+      const f = e.target.closest("[data-f]"); if (f) { filter = f.dataset.f; picked.clear(); teacher(el, ctx); return; }
+      const bk = e.target.closest("[data-bulk]");
+      if (bk) {
+        if (!picked.size) return C.toast("먼저 곡을 골라 주세요");
+        const st2 = bk.dataset.bulk, n = picked.size;
+        if (st2 === "rejected" && !(await C.confirm("고른 " + n + "곡을 거절할까요? (낸 " + esc(ctx.pt()) + "는 돌려줘요)", "거절", true))) return;
+        const list2 = [...picked]; picked.clear();
+        ctx.act(bk, "musicBulk", { ids: list2, status: st2 }, (r) => (st2 === "approved" ? "✅ " + r.count + "곡 승인! 뽑기 상자에 들어갔어요" : st2 === "rejected" ? "🙅 " + r.count + "곡 거절했어요" : r.count + "곡을 대기로 돌렸어요"));
+        return;
+      }
       const card = e.target.closest(".req[data-id]"); if (!card) return;
       const id = card.dataset.id, b = e.target.closest("button");
       if (!b) return;

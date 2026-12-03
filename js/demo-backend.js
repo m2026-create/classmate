@@ -87,17 +87,23 @@
       };
     },
   };
-  window.LockService = { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) };
+  window.LockService = { getScriptLock: () => ({ waitLock() {}, tryLock() { return true; }, releaseLock() {} }) };
   window.PropertiesService = {
     getScriptProperties: () => ({
       getProperty: (k) => localStorage.getItem("__prop_" + k),
       setProperty: (k, v) => localStorage.setItem("__prop_" + k, String(v)),
+      deleteProperty: (k) => localStorage.removeItem("__prop_" + k),
     }),
   };
+  const MEMC = new Map(); // 체험 모드 캐시는 메모리에만
   window.CacheService = {
     getScriptCache: () => ({
-      get: (k) => localStorage.getItem("__cache_" + k),
-      put: (k, v) => localStorage.setItem("__cache_" + k, String(v)),
+      get: (k) => (MEMC.has(k) ? MEMC.get(k) : null),
+      put: (k, v) => { MEMC.set(k, String(v)); },
+      getAll: (ks) => { const o = {}; ks.forEach((k) => { if (MEMC.has(k)) o[k] = MEMC.get(k); }); return o; },
+      putAll: (o) => { for (const k in o) MEMC.set(k, String(o[k])); },
+      remove: (k) => MEMC.delete(k),
+      removeAll: (ks) => ks.forEach((k) => MEMC.delete(k)),
     }),
   };
 
@@ -156,7 +162,7 @@ var T = {
   students:  [["id","s"],["num","n"],["name","s"],["pwHash","s"],["active","b"],["createdAt","n"],["lastLogin","n"],["avatar","s"],["gender","s"]],
   settings:  [["key","s"],["value","s"]],
   ledger:    [["id","s"],["sid","s"],["amount","n"],["kind","s"],["reason","s"],["ref","s"],["undone","b"],["at","n"]],
-  events:    [["id","s"],["title","s"],["desc","s"],["reward","s"],["goal","n"],["perMax","n"],["startAt","n"],["endAt","n"],["status","s"],["createdAt","n"],["closedAt","n"]],
+  events:    [["id","s"],["title","s"],["desc","s"],["reward","s"],["goal","n"],["perMax","n"],["startAt","n"],["endAt","n"],["status","s"],["createdAt","n"],["closedAt","n"],["postedAt","n"],["postUntil","n"]],
   contribs:  [["id","s"],["eventId","s"],["sid","s"],["amount","n"],["refunded","b"],["at","n"]],
   music:     [["id","s"],["sid","s"],["name","s"],["title","s"],["url","s"],["videoId","s"],["story","s"],["status","s"],["played","b"],["playedAt","n"],["paid","n"],["createdAt","n"],["note","s"]],
   // 1인 1역할 : tool = check(명단 체크) · tasks(할 일 체크) · device(기기 대여)
@@ -168,9 +174,17 @@ var T = {
   terms:     [["id","s"],["title","s"],["status","s"],["startDate","s"],["endDate","s"],["createdAt","n"],["assignedAt","n"],["closedAt","n"],["result","s"]],
   apps:      [["termId","s"],["sid","s"],["c1","s"],["c2","s"],["c3","s"],["at","n"]],
   evals:     [["termId","s"],["sid","s"],["roleId","s"],["scores","s"],["at","n"]],
-  notes:     [["id","s"],["sid","s"],["text","s"],["kind","s"],["read","b"],["at","n"]]
+  notes:     [["id","s"],["sid","s"],["text","s"],["kind","s"],["read","b"],["at","n"]],
+  marks:     [["sid","s"],["roleId","s"],["score","n"],["veryBad","b"],["at","n"]],
+  // 자리 바꾸기 : 큰 자료(JSON)를 잘라서 저장 — blobs(선생님 자료·백업) / seatLive(학생이 보는 게시·자리 고르기)
+  blobs:     [["key","s"],["i","n"],["v","s"]],
+  seatLive:  [["key","s"],["i","n"],["v","s"]],
+  seatBk:    [["key","s"],["i","n"],["v","s"]],
+  seatHist:  [["id","s"],["mode","s"],["title","s"],["rosterId","s"],["rosterName","s"],["layoutName","s"],["count","n"],["createdAt","s"],["updatedAt","s"],["body","s"]],
+  seatTickets: [["sid","s"],["n","n"],["at","n"]]
 };
 var LOG_TABLES = ["ledger", "contribs", "music", "roleLogs", "notes"];
+var CHUNK = 40000; // 시트 한 칸에 5만 자까지 들어가요
 var ROLE_MINUTES = 30; // 역할 관리 화면에 비밀번호로 들어간 뒤 유지되는 시간(분)
 var DATA_WARN = 20000, DATA_DANGER = 50000; // 기록 줄 수 기준
 var DEFAULT_PW = "0000";
@@ -188,20 +202,48 @@ function doGet() {
 /* =====================================================================
    표 읽기·쓰기
    ===================================================================== */
-var _cache = {}, _hdr = {};
+/* ---------------------------------------------------------------------
+   ⚡ 빠르게 읽기 : 시트를 매번 다 읽지 않고, 구글 캐시(CacheService)에 표 사본을 둬요.
+   · 진짜 자료는 언제나 시트에 있어요 (쓰기는 바로 시트에 저장).
+   · 캐시는 6시간 지나거나 지워지면 시트에서 다시 읽어요. (시트를 손으로 고쳤다면 설정 → '시트에서 다시 읽기')
+   · TV2 : { s: 스키마, k: 캐시 열쇠, n: 다음 번호, v: 전체 버전, t: { 표이름: [버전, 조각 수, 줄 수] } }
+   --------------------------------------------------------------------- */
+var SCHEMA_V = "hub-2026-12-03c";
+var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false;
+function cache_() { return CacheService.getScriptCache(); }
+function tvLoad_(fresh) {
+  if (_tv && !fresh) return _tv;
+  var tv = null;
+  try { var raw = cache_().get("TV2"); tv = raw ? JSON.parse(raw) : null; } catch (e) { tv = null; }
+  if (!tv || tv.s !== SCHEMA_V) {
+    var p = props_();
+    if (p.getProperty("schema") !== SCHEMA_V) { schemaSync_(); p.setProperty("schema", SCHEMA_V); }
+    tv = { s: SCHEMA_V, k: rand_(6), n: 1, v: Number(p.getProperty("version") || "0"), t: {} };
+    try { cache_().put("TV2", JSON.stringify(tv), 21600); } catch (e) {}
+  }
+  _tv = tv;
+  return tv;
+}
+function saveTv_() { try { cache_().put("TV2", JSON.stringify(_tv), 21600); } catch (e) {} }
+function ck_(name, ver, i) { return "C:" + _tv.k + ":" + name + ":" + ver + ":" + i; }
+// 처음 한 번(또는 버전이 바뀌었을 때)만 : 시트 탭 · 머리글 맞추기
+function schemaSync_() {
+  Object.keys(T).forEach(function (name) {
+    var cols = T[name], sh = sh_(name);
+    var head = sh.getRange(1, 1, 1, cols.length).getValues()[0];
+    if (String(head[cols.length - 1] || "") !== cols[cols.length - 1][0]) sh.getRange(1, 1, 1, cols.length).setValues([cols.map(function (c) { return c[0]; })]);
+  });
+}
 function sh_(name) {
+  if (_sh[name]) return _sh[name];
   var cols = T[name], ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(name);
   if (!sh) {
     sh = ss.insertSheet(name);
     sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat("@"); // 일반 텍스트
     sh.getRange(1, 1, 1, cols.length).setValues([cols.map(function (c) { return c[0]; })]).setFontWeight("bold");
     sh.setFrozenRows(1);
-  } else if (!_hdr[name]) {
-    // 예전 버전으로 만든 시트에 새 열 이름 채우기
-    var head = sh.getRange(1, 1, 1, cols.length).getValues()[0];
-    if (String(head[cols.length - 1] || "") !== cols[cols.length - 1][0]) sh.getRange(1, 1, 1, cols.length).setValues([cols.map(function (c) { return c[0]; })]);
   }
-  _hdr[name] = 1;
+  _sh[name] = sh;
   return sh;
 }
 function parse_(type, v) {
@@ -215,8 +257,7 @@ function cell_(v) {
   var s = String(v);
   return /^[=+\-@]/.test(s) ? "'" + s : s; // 수식이 되지 않게
 }
-function rows_(name) {
-  if (_cache[name]) return _cache[name];
+function readSheet_(name) {
   var cols = T[name], sh = sh_(name), n = sh.getLastRow() - 1, out = [];
   if (n > 0) {
     var vals = sh.getRange(2, 1, n, cols.length).getValues();
@@ -227,9 +268,73 @@ function rows_(name) {
       out.push(o);
     }
   }
+  return out;
+}
+function fromCache_(name) {
+  var e = _tv.t[name];
+  if (!e) return null;
+  var keys = [];
+  for (var i = 0; i < e[1]; i++) keys.push(ck_(name, e[0], i));
+  var got;
+  try { got = keys.length ? cache_().getAll(keys) : {}; } catch (x) { return null; }
+  var str = "";
+  for (var j = 0; j < keys.length; j++) { if (got[keys[j]] == null) return null; str += got[keys[j]]; }
+  var cols = T[name], out = [];
+  try {
+    (str ? JSON.parse(str) : []).forEach(function (r) {
+      var o = { _row: r[0] };
+      for (var c = 0; c < cols.length; c++) o[cols[c][0]] = r[c + 1];
+      out.push(o);
+    });
+  } catch (x) { return null; }
+  return out;
+}
+function putTable_(name, list) {
+  var cols = T[name];
+  // 시트에 저장된 모양 그대로 (빈칸·숫자·참거짓을 시트에서 읽을 때와 똑같이)
+  var norm = function (type, v) { var t = cell_(v); if (t.charAt(0) === "'") t = t.slice(1); return parse_(type, t); };
+  var str = JSON.stringify(list.map(function (o) { return [o._row].concat(cols.map(function (c) { return norm(c[1], o[c[0]]); })); }));
+  var ver = _tv.n++, parts = {}, n = 0;
+  for (var i = 0; i * 90000 < str.length; i++) { parts[ck_(name, ver, i)] = str.slice(i * 90000, (i + 1) * 90000); n++; }
+  try { if (n) cache_().putAll(parts, 21600); _tv.t[name] = [ver, n, list.length]; }
+  catch (x) { delete _tv.t[name]; }
+}
+function rows_(name) {
+  if (_cache[name]) return _cache[name];
+  tvLoad_();
+  var out = fromCache_(name);
+  if (!out) { out = readSheet_(name); _miss[name] = _tv.t[name] ? _tv.t[name][0] : -1; }
   _cache[name] = out;
   return out;
 }
+function markDirty_(name) {
+  _dirty[name] = 1;
+  if (!_inLock) { tvLoad_(true); delete _tv.t[name]; saveTv_(); } // (자물쇠 밖에서 썼다면 캐시를 비워 다음에 시트에서 읽게)
+}
+// 읽기만 한 요청 : 시트에서 읽은 표를 캐시에 넣어 둬요 (잠깐 자물쇠를 잡을 수 있을 때만)
+function populate_() {
+  var names = Object.keys(_miss);
+  if (!names.length || _inLock) return;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(150)) return;
+  try {
+    tvLoad_(true);
+    names.forEach(function (n) { var e = _tv.t[n]; if ((!e || e[0] === _miss[n]) && _cache[n]) putTable_(n, _cache[n]); });
+    saveTv_();
+  } catch (x) {} finally { lock.releaseLock(); }
+}
+// 쓰기 요청 끝 : 바뀐 표를 캐시에 넣고 버전 올리기 (자물쇠 안)
+function commit_() {
+  Object.keys(_dirty).forEach(function (n) { putTable_(n, _cache[n] || readSheet_(n)); });
+  Object.keys(_miss).forEach(function (n) { if (_dirty[n] || !_cache[n]) return; var e = _tv.t[n]; if (!e || e[0] === _miss[n]) putTable_(n, _cache[n]); });
+  if (Object.keys(_dirty).length) { _tv.v++; props_().setProperty("version", String(_tv.v)); }
+  saveTv_();
+}
+function tver_(name) { tvLoad_(); var e = _tv.t[name]; return e ? e[0] : 0; } // (표를 읽지 않고 버전만)
+function count_(name) { tvLoad_(); var e = _tv.t[name]; if (_cache[name]) return _cache[name].length; if (e) return e[2]; return Math.max(0, sh_(name).getLastRow() - 1); }
+// 시트를 손으로 고쳤을 때 : 캐시 비우기
+function cacheReset_() { tvLoad_(true); _tv.k = rand_(6); _tv.t = {}; saveTv_(); _cache = {}; }
+
 function toRow_(name, o) { return T[name].map(function (c) { return cell_(o[c[0]]); }); }
 function insert_(name, objs) {
   if (!objs.length) return;
@@ -238,11 +343,13 @@ function insert_(name, objs) {
   rng.setNumberFormat("@");
   rng.setValues(objs.map(function (o) { return toRow_(name, o); }));
   objs.forEach(function (o, i) { o._row = start + i; list.push(o); });
+  markDirty_(name);
 }
 function save_(name, o) {
   var rng = sh_(name).getRange(o._row, 1, 1, T[name].length);
   rng.setNumberFormat("@");
   rng.setValues([toRow_(name, o)]);
+  markDirty_(name);
 }
 function rewrite_(name, list) {
   var sh = sh_(name), cols = T[name], last = sh.getLastRow();
@@ -254,6 +361,7 @@ function rewrite_(name, list) {
   }
   list.forEach(function (o, i) { o._row = i + 2; });
   _cache[name] = list;
+  markDirty_(name);
 }
 function clean_(o) { var c = {}; for (var k in o) if (k !== "_row" && k !== "pwHash") c[k] = o[k]; return c; }
 
@@ -284,8 +392,8 @@ function hash_(str) { // 비밀번호는 원래 글자 대신 해시로만 저�
 function pwHash_(sid, pw) { return hash_(secret_() + "|pw|" + sid + "|" + pw); }
 function studentToken_(s) { return s.id + "." + hash_(secret_() + "|tok|" + s.id + "|" + s.pwHash).slice(0, 24); }
 function teacherToken_(h) { return "T." + hash_(secret_() + "|t|" + h).slice(0, 32); }
-function version_() { return Number(props_().getProperty("version") || "0"); }
-function bump_() { props_().setProperty("version", String(version_() + 1)); }
+function version_() { return tvLoad_().v; }
+function bump_() { tvLoad_(true); _tv.v++; props_().setProperty("version", String(_tv.v)); saveTv_(); }
 function fails_(k) { return Number(CacheService.getScriptCache().get("f:" + k) || "0"); }
 function fail_(k) { CacheService.getScriptCache().put("f:" + k, String(fails_(k) + 1), 600); }
 function clearFail_(k) { CacheService.getScriptCache().put("f:" + k, "0", 1); }
@@ -299,20 +407,31 @@ function bool_(v, d) { return v === undefined || v === null || v === "" ? d : v 
    하나뿐인 창구 : api({action, token, data})
    ===================================================================== */
 function api(req) {
-  _cache = {};
+  _cache = {}; _tv = null; _dirty = {}; _miss = {}; _sh = {}; _inLock = false;
   req = req || {};
+  var out = api0_(req);
+  populate_();
+  return out;
+}
+function api0_(req) {
   var a = req.action, d = req.data || {};
   try {
     if (PUB[a]) return { data: PUB[a](d) };
     if (STU[a]) {
       if (!studentFrom_(req.token)) return { error: "AUTH_S", message: "다시 로그인해 주세요." };
       settleEvents_();
-      return { data: locked_(function () { _cache = {}; var me = studentFrom_(req.token); if (!me) throw UErr("AUTH_S", "다시 로그인해 주세요."); return STU[a](me, d); }, !STU_WRITE[a]) };
+      var sres = locked_(function () { _cache = {}; var me = studentFrom_(req.token); if (!me) throw UErr("AUTH_S", "다시 로그인해 주세요."); return STU[a](me, d); }, !STU_WRITE[a]);
+      // 쓰기 뒤에 '내 정보'도 같이 보내 → 학생 화면이 한 번 더 묻지 않아도 돼요
+      if (STU_WRITE[a] && req.wantMe) { var me2 = studentFrom_((sres && sres.token) || req.token); return { data: sres, me: me2 ? STU.me(me2) : null }; }
+      return { data: sres };
     }
     if (TEA[a]) {
       if (!isTeacher_(req.token)) return { error: "AUTH_T", message: "선생님 비밀번호로 다시 들어와 주세요." };
       settleEvents_();
-      return { data: TEA_READ[a] ? TEA[a](d) : locked_(function () { _cache = {}; return TEA[a](d); }) };
+      if (TEA_READ[a]) return { data: TEA[a](d) };
+      var tres = locked_(function () { _cache = {}; return TEA[a](d); });
+      // 쓰기 뒤에 바뀐 자료만 같이 보내 → 선생님 화면이 다시 묻지 않아도 돼요
+      return req.tv ? { data: tres, state: TEA.tState({ since: -1, tv: req.tv }) } : { data: tres };
     }
     return { error: "NO_ACTION", message: "알 수 없는 요청이에요: " + a };
   } catch (e) {
@@ -324,11 +443,16 @@ function api(req) {
 
 // 쓰기 작업은 한 번에 하나씩 (동시에 눌러도 포인트가 꼬이지 않게)
 function locked_(fn, readOnly) {
-  if (readOnly) return fn();
+  if (readOnly || _inLock) return fn();
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
-  try { var r = fn(); bump_(); return r; }
-  finally { lock.releaseLock(); }
+  _inLock = true;
+  try {
+    _cache = {}; _dirty = {}; _miss = {}; tvLoad_(true); // 자물쇠 안에서는 항상 최신으로
+    var r = fn();
+    commit_();
+    return r;
+  } finally { _inLock = false; _dirty = {}; _miss = {}; lock.releaseLock(); }
 }
 
 function studentFrom_(token) {
@@ -423,21 +547,38 @@ function ensureActiveTerm_() {
   insert_("terms", [t]);
   return t;
 }
-// 역할 끝 : 기본 포인트 + 평가 포인트 지급 → 메시지 → 배정 비우기
-function finishTerm_(t, base) {
-  base = base || {};
-  var asg = rows_("assigns"), crit = criteria_(), out = [], tt = t ? " (" + t.title + ")" : "";
+/* ---------- 역할 평가 (👍 잘했어요 · 👎 아쉬워요 · ⛔ 매우 못함) ----------
+   역할마다 학생별 점수 : 👍 +1, 👎 -1 (서로 하나씩 지워져요, -2 ~ +2)
+     +1 : 그 역할에 지원하면 뽑힐 확률 2배      -1 : 확률 절반
+     +2 : 그 역할에 지원하면 꼭 돼요 → 쓰고 나면 0으로
+     -2 : 그 역할은 될 수 없어요   → 지원해서 막히고 나면 0으로
+   ⛔ : 선생님이 풀어 줄 때까지 그 역할에 지원할 수 없어요 */
+var MARK = { good: 1, bad: -1 };
+function mark_(sid, roleId, make) {
+  var m = rows_("marks").filter(function (x) { return x.sid === sid && x.roleId === roleId; })[0];
+  if (!m && make) { m = { sid: sid, roleId: roleId, score: 0, veryBad: false, at: now_() }; insert_("marks", [m]); }
+  return m || null;
+}
+function blocked_(sid, roleId) { var m = mark_(sid, roleId); return !!(m && (m.veryBad || m.score <= -2)); }
+// 역할 끝 : 평가 표시 → 기본 포인트 지급 → 메시지 → 배정 비우기
+function finishTerm_(t, base, marks) {
+  base = base || {}; marks = marks || {};
+  var asg = rows_("assigns"), out = [], tt = t ? " (" + t.title + ")" : "";
   asg.forEach(function (a) {
     var r = role_(a.roleId), s = student_(a.sid);
     if (!r || !s) return;
     var b = base[a.sid] != null && base[a.sid] !== "" ? Math.max(0, int_(base[a.sid], 0)) : Math.max(0, r.basePt || 0);
-    var ev = t ? rows_("evals").filter(function (e) { return e.termId === t.id && e.sid === a.sid; })[0] : null;
-    var sc = ev ? JSON.parse(ev.scores || "[]") : [], evPt = 0;
-    crit.forEach(function (c, i) { evPt += Math.max(0, Math.min(int_(c.max, 0), int_(sc[i], 0))); });
+    var mk = ["good", "bad", "vbad"].indexOf(marks[a.sid]) >= 0 ? marks[a.sid] : "";
+    if (mk) {
+      var m = mark_(a.sid, r.id, true);
+      if (mk === "vbad") m.veryBad = true;
+      else m.score = Math.max(-2, Math.min(2, (m.score || 0) + MARK[mk]));
+      m.at = now_(); save_("marks", m);
+    }
     if (b > 0) { addPoints_(a.sid, b, "role", "역할 기본포인트: " + r.name + tt, t ? t.id : ""); note_(a.sid, "🎉 역할 기본포인트 지급 완료 (+" + b + "포인트) · " + r.name, "pay"); }
-    if (evPt > 0) { addPoints_(a.sid, evPt, "role", "역할 수행 평가: " + r.name + tt, t ? t.id : ""); note_(a.sid, "⭐ 역할 수행 평가 포인트 지급 (+" + evPt + "포인트) · " + r.name, "pay"); }
-    if (b <= 0 && evPt <= 0) note_(a.sid, "👏 " + r.name + " 역할을 마쳤어요. 수고했어요!", "pay");
-    out.push({ sid: a.sid, num: s.num, name: s.name, roleId: r.id, role: r.name, base: b, eval: evPt, done: t ? doneDays_(t.id, a.sid, r.id) : 0 });
+    else note_(a.sid, "👏 " + r.name + " 역할을 마쳤어요. 수고했어요!", "pay");
+    if (mk === "good") note_(a.sid, "👍 선생님이 '" + r.name + "' 역할을 잘했다고 평가했어요! 다음에 이 역할에 지원하면 뽑힐 확률이 높아져요.", "mark");
+    out.push({ sid: a.sid, num: s.num, name: s.name, roleId: r.id, role: r.name, base: b, mark: mk, done: t ? doneDays_(t.id, a.sid, r.id) : 0 });
   });
   if (t) {
     t.status = "done"; t.closedAt = now_();
@@ -447,7 +588,7 @@ function finishTerm_(t, base) {
   rewrite_("assigns", []);
   return out;
 }
-// 1·2·3지망 순서로 우선 배정 → 넘치면 추첨 → 남은 자리는 골고루 채우기 (성비 지킴)
+// 1·2·3지망 순서로 우선 배정 → 넘치면 추첨(평가 반영) → 남은 자리는 골고루 (성비 지킴)
 function assignByPref_(t) {
   var roles = rows_("roles").filter(function (r) { return r.active; }).sort(function (a, b) { return a.order - b.order; });
   var studs = shuffle_(rows_("students").filter(function (s) { return s.active; }));
@@ -459,9 +600,12 @@ function assignByPref_(t) {
     if (!cap[big.id]) break;
     cap[big.id]--; total--;
   }
-  var mem = {}, given = {}, apps = {};
+  var mem = {}, given = {}, apps = {}, MK = {}, used = [], sure = 0, stopped = 0;
   roles.forEach(function (r) { mem[r.id] = []; });
   rows_("apps").filter(function (a) { return a.termId === t.id; }).forEach(function (a) { apps[a.sid] = [a.c1, a.c2, a.c3]; });
+  rows_("marks").forEach(function (m) { MK[m.sid + "|" + m.roleId] = m; });
+  var mk = function (sid, rid) { return MK[sid + "|" + rid] || { score: 0, veryBad: false }; };
+  var blocked = function (sid, rid) { var m = mk(sid, rid); return m.veryBad || m.score <= -2; };
   var quota = function (r) {
     var m = Math.min(Math.max(0, r.male), cap[r.id]), f = Math.min(Math.max(0, r.female), cap[r.id] - m);
     var cm = mem[r.id].filter(function (s) { return s.gender === "M"; }).length, cf = mem[r.id].filter(function (s) { return s.gender === "F"; }).length;
@@ -470,38 +614,81 @@ function assignByPref_(t) {
   };
   var canTake = function (r, s) { var q = quota(r); if (q.left <= 0) return false; return q.any > 0 || (s.gender === "M" && q.needM > 0) || (s.gender === "F" && q.needF > 0); };
   var put = function (r, s, rank) { mem[r.id].push(s); given[s.id] = { roleId: r.id, rank: rank }; };
+  var weight = function (sc) { return sc >= 1 ? 2 : sc <= -1 ? 0.5 : 1; };
   for (var k = 0; k < 3; k++) {
     shuffle_(roles.slice()).forEach(function (r) {
-      shuffle_(studs.filter(function (s) { return !given[s.id] && apps[s.id] && apps[s.id][k] === r.id; })).forEach(function (s) { if (canTake(r, s)) put(r, s, k + 1); });
+      var cands = studs.filter(function (s) { return !given[s.id] && apps[s.id] && apps[s.id][k] === r.id; });
+      var pool = [];
+      cands.forEach(function (s) {
+        var m = mk(s.id, r.id);
+        if (m.veryBad) return;
+        if (m.score <= -2) { if (m._row) used.push(m); stopped++; return; } // 👎👎 : 이 역할은 안 돼요 (쓰고 나면 초기화)
+        pool.push(s);
+      });
+      // 👍👍 먼저 (꼭 돼요) → 나머지는 평가에 따라 확률을 바꿔 추첨
+      var first = shuffle_(pool.filter(function (s) { return mk(s.id, r.id).score >= 2; }));
+      var rest = pool.filter(function (s) { return mk(s.id, r.id).score < 2; })
+        .map(function (s) { return { s: s, key: Math.pow(Math.random(), 1 / weight(mk(s.id, r.id).score)) }; })
+        .sort(function (a, b) { return b.key - a.key; }).map(function (x) { return x.s; });
+      first.forEach(function (s) { if (canTake(r, s)) { put(r, s, k + 1); used.push(mk(s.id, r.id)); sure++; } });
+      rest.forEach(function (s) { if (canTake(r, s)) put(r, s, k + 1); });
     });
   }
   var rest = function () { return studs.filter(function (s) { return !given[s.id]; }); };
-  // 성별이 정해진 빈자리 먼저
+  // 성별이 정해진 빈자리 먼저 (⛔·👎👎 역할은 피해요)
   roles.forEach(function (r) {
     ["M", "F"].forEach(function (g) {
-      rest().filter(function (s) { return s.gender === g; }).forEach(function (s) { var q = quota(r); if ((g === "M" ? q.needM : q.needF) > 0) put(r, s, 0); });
+      rest().filter(function (s) { return s.gender === g && !blocked(s.id, r.id); }).forEach(function (s) { var q = quota(r); if ((g === "M" ? q.needM : q.needF) > 0) put(r, s, 0); });
     });
   });
   // 남은 자리 : 사람이 적은 역할부터 한 명씩
   var short = [], loop = 0;
   while (rest().length && loop++ < 500) {
     var open = roles.filter(function (r) { return quota(r).any > 0; });
-    if (!open.length) break;
     open.sort(function (a, b) { return mem[a.id].length / cap[a.id] - mem[b.id].length / cap[b.id]; });
-    put(open[0], rest()[0], 0);
+    var done = false;
+    for (var i = 0; i < open.length && !done; i++) {
+      var who = rest().filter(function (s) { return !blocked(s.id, open[i].id); })[0];
+      if (who) { put(open[i], who, 0); done = true; }
+    }
+    if (!done) break;
   }
   // 성별 맞는 학생이 모자라면 아무나 (알려 줌)
   roles.forEach(function (r) {
-    while (quota(r).left > 0 && rest().length) { var q = quota(r); short.push(r.name + (q.needM ? " 남" : q.needF ? " 여" : "")); put(r, rest()[0], 0); }
+    var who;
+    while (quota(r).left > 0 && (who = rest().filter(function (s) { return !blocked(s.id, r.id); })[0])) { var q = quota(r); short.push(r.name + (q.needM ? " 남" : q.needF ? " 여" : "")); put(r, who, 0); }
   });
   rewrite_("assigns", Object.keys(given).map(function (sid) { return { roleId: given[sid].roleId, sid: sid, at: now_() }; }));
+  used.forEach(function (m) { if (m._row) { m.score = 0; m.at = now_(); save_("marks", m); } }); // 혜택·불이익을 받은 평가는 초기화
   var by = { 1: 0, 2: 0, 3: 0, 0: 0 };
   Object.keys(given).forEach(function (sid) { by[given[sid].rank]++; });
-  return { given: given, byChoice: by, none: rest().map(function (s) { return s.id; }), short: short, applied: Object.keys(apps).length };
+  return { given: given, byChoice: by, none: rest().map(function (s) { return s.id; }), short: short, applied: Object.keys(apps).length, sure: sure, stopped: stopped };
 }
 function roleInfo_(r) {
   return { id: r.id, name: r.name, icon: r.icon, tool: r.tool, desc: r.desc, slots: r.slots, male: r.male, female: r.female, basePt: r.basePt || 0, dailyPt: r.dailyPt || 0, rule: r.rule || "" };
 }
+
+/* ---------- 자리 바꾸기 : 잘라서 저장하는 큰 자료 ---------- */
+function blobGet_(table, key) {
+  var parts = rows_(table).filter(function (r) { return r.key === key; }).sort(function (a, b) { return a.i - b.i; });
+  if (!parts.length) return null;
+  try { return JSON.parse(parts.map(function (r) { return String(r.v).slice(1); }).join("")); } catch (e) { return null; }
+}
+function blobPut_(table, key, obj) {
+  var str = JSON.stringify(obj), keep = rows_(table).filter(function (r) { return r.key !== key; }), add = [];
+  for (var i = 0; i * CHUNK < str.length; i++) add.push({ key: key, i: i, v: "~" + str.slice(i * CHUNK, (i + 1) * CHUNK) }); // 맨 앞 ~ : 수식으로 바뀌지 않게
+  rewrite_(table, keep.concat(add));
+  return str.length;
+}
+function blobDel_(table, key) { rewrite_(table, rows_(table).filter(function (r) { return r.key !== key; })); }
+function tickets_(sid) { var t = rows_("seatTickets").filter(function (x) { return x.sid === sid; })[0]; return t ? t.n || 0 : 0; }
+function setTickets_(sid, n) {
+  var t = rows_("seatTickets").filter(function (x) { return x.sid === sid; })[0];
+  if (t) { t.n = Math.max(0, n); t.at = now_(); save_("seatTickets", t); }
+  else insert_("seatTickets", [{ sid: sid, n: Math.max(0, n), at: now_() }]);
+}
+function Utilities_fmt_(t) { var d = new Date(t + 9 * 3600000); return d.toISOString().slice(0, 16).replace("T", " "); }
+function seatKeyOk_(grid, key) { var m = /^(\d+)-(\d+)$/.exec(key || ""); return !!(m && grid[+m[1]] && grid[+m[1]].charAt(+m[2]) === "S"); }
 
 function addPoints_(sid, amount, kind, reason, ref) {
   var row = { id: id_(), sid: sid, amount: amount, kind: kind, reason: reason || "", ref: ref || "", undone: false, at: now_() };
@@ -515,6 +702,8 @@ function settingsPublic_() {
     allowNumChange: bool_(st.allowNumChange, true),
     allowNameChange: bool_(st.allowNameChange, true),
     musicPrice: Math.max(0, int_(st.musicPrice, 5)),
+    musicLimit: Math.max(0, int_(st.musicLimit, 0)),
+    musicAuto: bool_(st.musicAuto, false),
     musicOpen: bool_(st.musicOpen, true),
     pointName: st.pointName || "포인트"
   };
@@ -568,6 +757,7 @@ function eventView_(e, sid) {
    로그인 전
    ===================================================================== */
 var PUB = {
+  ver: function () { return { v: tvLoad_().v }; }, // 화면들이 '새 소식 있나?'만 가볍게 확인 (숫자 하나)
   boot: function () {
     var st = settings_();
     return { className: st.className || "", hasTeacher: !!st.teacherPwHash, pointName: st.pointName || "포인트" };
@@ -584,7 +774,7 @@ var PUB = {
     return locked_(function () {
       _cache = {};
       var me = student_(s.id);
-      me.lastLogin = now_(); save_("students", me);
+      if (!me.lastLogin || now_() - me.lastLogin > 3600000) { me.lastLogin = now_(); save_("students", me); } // 한 시간에 한 번만 기록
       return { token: studentToken_(me) };
     });
   },
@@ -614,7 +804,7 @@ var PUB = {
 /* =====================================================================
    학생 기능
    ===================================================================== */
-var STU_WRITE = { updateProfile: 1, changePw: 1, contribute: 1, musicRequest: 1, roleSave: 1, roleApply: 1, notesRead: 1 };
+var STU_WRITE = { updateProfile: 1, changePw: 1, contribute: 1, musicRequest: 1, roleSave: 1, roleApply: 1, notesRead: 1, seatPick: 1, seatUnpick: 1 };
 var STU = {
   me: function (me) {
     var now = now_();
@@ -622,9 +812,14 @@ var STU = {
       .sort(function (a, b) { return (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1) || b.createdAt - a.createdAt; })
       .map(function (e) { return eventView_(e, me.id); });
     return {
+      v: tvLoad_().v, // 학생 화면의 '새 소식 확인' 기준점
       me: { id: me.id, num: me.num, name: me.name, avatar: me.avatar || (me.gender === "F" ? "girl" : "boy"), gender: me.gender || "", mustChange: me.pwHash === pwHash_(me.id, DEFAULT_PW) },
       roles: myRoleIds_(me.id).map(function (id) { return roleInfo_(role_(id)); }),
       phase: phase_(),
+      seat: (function () { var p = blobGet_("seatLive", "pick"), open = !!(p && p.open);
+        return { open: open, picked: open && Object.keys(p.picks || {}).some(function (k) { return p.picks[k] === me.id; }), tickets: tickets_(me.id) }; })(),
+      banners: rows_("events").filter(function (e) { return e.status === "success" && e.postUntil && e.postUntil > now; })
+        .sort(function (a, b) { return b.postedAt - a.postedAt; }).map(function (e) { var v = eventView_(e); return { id: e.id, title: e.title, desc: e.desc, reward: e.reward, goal: e.goal, total: v.total, people: v.people, postUntil: e.postUntil }; }),
       applied: (function () { var t = curTerm_(); return !!(t && t.status === "apply" && rows_("apps").some(function (a) { return a.termId === t.id && a.sid === me.id; })); })(),
       notes: rows_("notes").filter(function (n) { return n.sid === me.id && !n.read; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 20).map(clean_),
       settings: settingsPublic_(),
@@ -707,7 +902,12 @@ var STU = {
   roleBoard: function (me) {
     var t = curTerm_(), ph = phase_();
     var roles = rows_("roles").filter(function (r) { return r.active; }).sort(function (a, b) { return a.order - b.order; }).map(roleInfo_);
-    var out = { phase: ph, term: t ? { title: t.title, startDate: t.startDate, endDate: t.endDate, status: t.status } : null, roles: roles, members: {}, myApp: null, mine: myRoleIds_(me.id) };
+    var out = { phase: ph, term: t ? { title: t.title, startDate: t.startDate, endDate: t.endDate, status: t.status } : null, roles: roles, members: {}, myApp: null, mine: myRoleIds_(me.id), blocked: [], perks: {} };
+    rows_("marks").forEach(function (m) {
+      if (m.sid !== me.id) return;
+      if (m.veryBad) out.blocked.push(m.roleId);   // ⛔ 지원할 수 없어요
+      else if (m.score > 0) out.perks[m.roleId] = m.score; // 👍 좋은 소식만 학생에게 보여 줘요
+    });
     if (ph === "apply") {
       var a = rows_("apps").filter(function (x) { return x.termId === t.id && x.sid === me.id; })[0];
       out.myApp = a ? [a.c1, a.c2, a.c3] : null;
@@ -727,6 +927,7 @@ var STU = {
     need_(c[0], "1지망 역할을 골라 주세요.");
     need_(!(c[1] && c[1] === c[0]) && !(c[2] && (c[2] === c[0] || c[2] === c[1])), "같은 역할을 두 번 고를 수 없어요.");
     if (!c[1]) c[2] = "";
+    c.forEach(function (rid) { var m = rid && mark_(me.id, rid); if (m && m.veryBad) throw UErr("BLOCKED", "'" + role_(rid).name + "' 역할은 지금 지원할 수 없어요."); });
     var a = rows_("apps").filter(function (x) { return x.termId === t.id && x.sid === me.id; })[0];
     if (a) { a.c1 = c[0]; a.c2 = c[1]; a.c3 = c[2]; a.at = now_(); save_("apps", a); }
     else insert_("apps", [{ termId: t.id, sid: me.id, c1: c[0], c2: c[1], c3: c[2], at: now_() }]);
@@ -734,6 +935,56 @@ var STU = {
   },
   notesList: function (me) { return rows_("notes").filter(function (n) { return n.sid === me.id; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 60).map(clean_); },
   notesRead: function (me) { rows_("notes").forEach(function (n) { if (n.sid === me.id && !n.read) { n.read = true; save_("notes", n); } }); return true; },
+  // 🪑 자리 배치 보기 : 선생님이 게시한 자리표 + 자리 고르기 시간
+  seatBoard: function (me) {
+    var st = {};
+    rows_("students").forEach(function (s) { st[s.id] = s; });
+    var nm = function (sid) { var s = st[sid]; return s && s.active ? { num: s.num, name: s.name, me: sid === me.id } : null; };
+    var pub = blobGet_("seatLive", "pub"), pick = blobGet_("seatLive", "pick"), out = { pub: null, pick: null, tickets: tickets_(me.id), gender: me.gender || "" };
+    if (pub) {
+      var seats = {};
+      Object.keys(pub.seats || {}).forEach(function (k) { var v = nm(pub.seats[k]); if (v) seats[k] = v; });
+      out.pub = { title: pub.title, mode: pub.mode, kind: pub.kind, grid: pub.grid, groups: pub.groups, tables: pub.tables, seats: seats, at: pub.at };
+    }
+    if (pick && pick.open) {
+      var taken = {}, mine = "";
+      Object.keys(pick.fixed || {}).forEach(function (k) { taken[k] = { lock: true }; });
+      Object.keys(pick.picks || {}).forEach(function (k) { var v = nm(pick.picks[k]); taken[k] = v || { lock: true }; if (pick.picks[k] === me.id) mine = k; });
+      out.pick = { id: pick.id, title: pick.title, kind: pick.kind, grid: pick.grid, groups: pick.groups, tables: pick.tables,
+                   colGender: pick.genderMode === "column" ? pick.colGender || {} : {}, taken: taken, mine: mine };
+    }
+    return out;
+  },
+  seatPick: function (me, d) {
+    var pick = blobGet_("seatLive", "pick");
+    if (!pick || !pick.open) throw UErr("CLOSED", "지금은 자리 고르기 시간이 아니에요.");
+    if (!(pick.students || []).length || pick.students.indexOf(me.id) < 0) throw UErr("NOT_IN", "이번 자리 고르기에 들어 있지 않아요.");
+    var key = String(d.key || "");
+    if (!seatKeyOk_(pick.grid, key)) throw UErr("BAD", "고를 수 없는 자리예요.");
+    pick.picks = pick.picks || {};
+    for (var k in pick.picks) if (pick.picks[k] === me.id) throw UErr("DONE", "이미 자리를 골랐어요.");
+    if ((pick.fixed || {})[key] || pick.picks[key]) throw UErr("TAKEN", "앗, 그 자리는 이미 주인이 있어요. 다른 자리를 골라 주세요.");
+    if ((pick.fixed || {}) && Object.keys(pick.fixed).some(function (x) { return pick.fixed[x] === me.id; })) throw UErr("FIXED", "내 자리는 이미 정해져 있어요.");
+    var col = key.split("-")[1], want = pick.genderMode === "column" ? (pick.colGender || {})[col] : "";
+    var g = me.gender === "M" ? "남" : me.gender === "F" ? "여" : "";
+    if (want && g && want !== g) throw UErr("GENDER", "이 줄은 " + want + "학생 자리예요.");
+    var n = tickets_(me.id);
+    if (n < 1) throw UErr("NO_TICKET", "자리 선택권이 있어야 고를 수 있어요.");
+    pick.picks[key] = me.id;
+    blobPut_("seatLive", "pick", pick);
+    setTickets_(me.id, n - 1);
+    return { message: "🎉 자리를 골랐어요!", key: key, tickets: n - 1 };
+  },
+  seatUnpick: function (me) { // 마감 전이면 다시 고를 수 있어요 (선택권 돌려받기)
+    var pick = blobGet_("seatLive", "pick");
+    if (!pick || !pick.open) throw UErr("CLOSED", "지금은 자리 고르기 시간이 아니에요.");
+    var key = Object.keys(pick.picks || {}).filter(function (k) { return pick.picks[k] === me.id; })[0];
+    if (!key) throw UErr("NONE", "고른 자리가 없어요.");
+    delete pick.picks[key];
+    blobPut_("seatLive", "pick", pick);
+    setTickets_(me.id, tickets_(me.id) + 1);
+    return { message: "선택을 취소했어요. 선택권을 돌려받았어요.", tickets: tickets_(me.id) };
+  },
   myLedger: function (me) {
     return rows_("ledger").filter(function (l) { return l.sid === me.id; }).map(clean_).sort(function (a, b) { return b.at - a.at; }).slice(0, 300);
   },
@@ -805,34 +1056,55 @@ var STU = {
 /* =====================================================================
    선생님 기능
    ===================================================================== */
-var TEA_READ = { tState: 1 };
+var TEA_READ = { tState: 1, seatInit: 1, seatHistList: 1, seatHistGet: 1, seatPickGet: 1, seatBackupList: 1, seatBackupRestore: 1 }; // 읽기만 : 자물쇠 없이 빠르게
 var TEA = {
+  // 선생님 화면 자료 : 처음엔 전부, 그다음부터는 바뀐 표에 해당하는 것만 (tv 비교)
   tState: function (d) {
     var v = version_();
     if (d.since === v) return { unchanged: true, version: v };
-    var bal = {};
-    rows_("ledger").forEach(function (l) { bal[l.sid] = (bal[l.sid] || 0) + (l.amount || 0); });
-    return {
-      version: v,
-      settings: settingsPublic_(),
-      students: rows_("students").map(function (s) { var c = clean_(s); c.mustChange = s.pwHash === pwHash_(s.id, DEFAULT_PW); return c; }),
-      balances: bal,
-      ledger: rows_("ledger").map(clean_),
-      events: rows_("events").map(function (e) { return eventView_(e); }),
-      contribs: rows_("contribs").map(clean_),
-      music: rows_("music").map(clean_),
-      roles: rows_("roles").map(roleView_),
-      assigns: rows_("assigns").map(clean_),
-      roleLogs: rows_("roleLogs").map(clean_),
-      devices: rows_("devices").map(clean_),
-      terms: rows_("terms").map(clean_),
-      apps: rows_("apps").map(clean_),
-      evals: rows_("evals").map(clean_),
-      phase: phase_(),
-      criteria: criteria_(),
-      dataStats: statsOf_()
+    var PARTS = {
+      settings: ["settings"], students: ["students"], balances: ["ledger"], ledger: ["ledger"], events: ["events", "contribs"], contribs: ["contribs"],
+      music: ["music"], roles: ["roles"], assigns: ["assigns"], roleLogs: ["roleLogs"], devices: ["devices"], terms: ["terms"], apps: ["apps"],
+      evals: ["evals"], phase: ["settings"], criteria: ["settings"], marks: ["marks"], seat: ["seatLive", "seatTickets"]
     };
+    var tabs = {}, tv = { k: tvLoad_().k, t: {} };
+    Object.keys(PARTS).forEach(function (k) { PARTS[k].forEach(function (n) { tabs[n] = 1; }); });
+    Object.keys(tabs).forEach(function (n) { tv.t[n] = tver_(n); });
+    var old = d.tv && d.tv.k === tv.k ? d.tv.t || {} : null;
+    var need = function (k) { return !old || PARTS[k].some(function (n) { return !tv.t[n] || old[n] !== tv.t[n]; }); };
+    var out = { version: v, tv: tv, partial: !!old };
+    var make = {
+      settings: function () { return settingsPublic_(); },
+      students: function () { return rows_("students").map(function (s) { var c = clean_(s); c.mustChange = s.pwHash === pwHash_(s.id, DEFAULT_PW); return c; }); },
+      balances: function () { var bal = {}; rows_("ledger").forEach(function (l) { bal[l.sid] = (bal[l.sid] || 0) + (l.amount || 0); }); return bal; },
+      ledger: function () { return rows_("ledger").map(clean_); },
+      events: function () { return rows_("events").map(function (e) { return eventView_(e); }); },
+      contribs: function () { return rows_("contribs").map(clean_); },
+      music: function () { return rows_("music").map(clean_); },
+      roles: function () { return rows_("roles").map(roleView_); },
+      assigns: function () { return rows_("assigns").map(clean_); },
+      roleLogs: function () { return rows_("roleLogs").map(clean_); },
+      devices: function () { return rows_("devices").map(clean_); },
+      terms: function () { return rows_("terms").map(clean_); },
+      apps: function () { return rows_("apps").map(clean_); },
+      evals: function () { return rows_("evals").map(clean_); },
+      phase: function () { return phase_(); },
+      criteria: function () { return criteria_(); },
+      marks: function () { return rows_("marks").map(clean_); },
+      seat: function () { var p = blobGet_("seatLive", "pick"), u = blobGet_("seatLive", "pub");
+        return { pick: p ? { open: p.open, title: p.title, picks: p.picks || {}, students: p.students || [], at: p.at } : null, pub: u ? { title: u.title, at: u.at } : null,
+                 tickets: rows_("seatTickets").reduce(function (o, t) { o[t.sid] = t.n || 0; return o; }, {}) }; }
+    };
+    var only = Array.isArray(d.only) ? d.only : null;
+    Object.keys(make).forEach(function (k) { if ((!only || only.indexOf(k) >= 0) && need(k)) out[k] = make[k](); });
+    if (only) { out.partial = true; delete out.tv; }
+    out.dataStats = statsOf_();
+    // 시트에서 새로 읽은 표는 캐시에 넣고 → 그 버전으로 알려 줘야 다음에 '바뀐 것만'이 돼요
+    if (!_inLock && Object.keys(_miss).length) { populate_(); _miss = {}; Object.keys(tabs).forEach(function (n) { tv.t[n] = tver_(n); }); }
+    return out;
   },
+  // 시트를 손으로 고쳤을 때 : 캐시를 비우고 시트에서 다시 읽기
+  cacheReset: function () { cacheReset_(); return true; },
 
   /* ----- 학생 계정 ----- */
   accountsCreate: function (d) {
@@ -962,6 +1234,17 @@ var TEA = {
     }
     return refundEvent_(ev, d.as === "failed" ? "failed" : "canceled", d.as === "failed" ? "실패" : "취소");
   },
+  // 성공한 이벤트를 학생 화면 양옆에 게시 (기본 7일) / 게시 내리기
+  eventPost: function (d) {
+    var e = rows_("events").filter(function (x) { return x.id === d.id; })[0];
+    need_(e, "없는 이벤트예요.");
+    if (d.on) {
+      need_(e.status === "success", "성공한 이벤트만 게시할 수 있어요.");
+      e.postedAt = now_(); e.postUntil = now_() + Math.max(1, Math.min(30, int_(d.days, 7))) * 864e5;
+    } else { e.postUntil = now_() - 1; }
+    save_("events", e);
+    return true;
+  },
   eventDelete: function (d) {
     var ev = rows_("events").filter(function (e) { return e.id === d.id; })[0];
     if (!ev) throw UErr("BAD", "없는 이벤트예요.");
@@ -984,6 +1267,12 @@ var TEA = {
     if (d.note != null) m.note = str_(d.note, 80);
     save_("music", m);
     return true;
+  },
+  musicBulk: function (d) {
+    need_(["pending", "approved", "rejected"].indexOf(d.status) >= 0, "상태를 확인해 주세요.");
+    var ids = (d.ids || []).map(String), n = 0;
+    ids.forEach(function (id) { var m = rows_("music").filter(function (x) { return x.id === id; })[0]; if (m && m.status !== d.status) { TEA.musicSet({ id: id, status: d.status }); n++; } });
+    return { count: n };
   },
   musicDelete: function (d) { rewrite_("music", rows_("music").filter(function (m) { return m.id !== d.id; })); return true; },
   musicResetPlayed: function () {
@@ -1092,7 +1381,7 @@ var TEA = {
   termStart: function (d) {
     need_(phase_() !== "apply", "이미 역할 지원을 받고 있어요.");
     var cur = curTerm_(), paid = [];
-    if (cur || rows_("assigns").length) paid = batch_(function () { return finishTerm_(ensureActiveTerm_() || cur, d.base); });
+    if (cur || rows_("assigns").length) paid = batch_(function () { return finishTerm_(ensureActiveTerm_() || cur, d.base, d.marks); });
     var t = { id: id_(), title: str_(d.title, 30) || dayStr_() + " 역할", status: "apply", startDate: /^\d{4}-\d{2}-\d{2}$/.test(d.startDate || "") ? d.startDate : "",
               endDate: /^\d{4}-\d{2}-\d{2}$/.test(d.endDate || "") ? d.endDate : "", createdAt: now_(), assignedAt: null, closedAt: null, result: "" };
     insert_("terms", [t]);
@@ -1131,14 +1420,23 @@ var TEA = {
       });
       res.none.forEach(function (sid) { note_(sid, "이번에는 자리가 모자라 역할이 없어요. 다음에 꼭 기회가 있어요!", "assign"); });
     });
-    return { assigned: Object.keys(res.given).length, byChoice: res.byChoice, none: res.none, short: res.short, applied: res.applied };
+    return { assigned: Object.keys(res.given).length, byChoice: res.byChoice, none: res.none, short: res.short, applied: res.applied, sure: res.sure, stopped: res.stopped };
   },
   // 역할 완료하기 : 기본 포인트 + 평가 포인트 지급하고 배정 비우기
   termFinish: function (d) {
     need_(phase_() !== "apply", "지원 받는 중에는 끝낼 수 없어요.");
     var t = ensureActiveTerm_() || curTerm_();
     need_(t || rows_("assigns").length, "진행 중인 역할이 없어요.");
-    return { paid: batch_(function () { return finishTerm_(t, d.base); }) };
+    return { paid: batch_(function () { return finishTerm_(t, d.base, d.marks); }) };
+  },
+  // 평가 고치기 · ⛔ 풀기
+  markSet: function (d) {
+    need_(student_(d.sid) && role_(d.roleId), "학생이나 역할을 찾을 수 없어요.");
+    var m = mark_(String(d.sid), String(d.roleId), true);
+    if (d.score != null) m.score = Math.max(-2, Math.min(2, int_(d.score, 0)));
+    if (d.veryBad != null) m.veryBad = !!d.veryBad;
+    m.at = now_(); save_("marks", m);
+    return true;
   },
   evalSave: function (d) {
     var t = rows_("terms").filter(function (x) { return x.id === d.termId; })[0];
@@ -1153,6 +1451,111 @@ var TEA = {
     return true;
   },
 
+  /* ----- 🪑 자리 바꾸기 ----- */
+  seatInit: function () {
+    return {
+      store: blobGet_("blobs", "store"),
+      students: rows_("students").filter(function (s) { return s.active; }).sort(function (a, b) { return a.num - b.num; })
+        .map(function (s) { return { id: s.id, num: s.num, name: s.name, gender: s.gender === "M" ? "남" : s.gender === "F" ? "여" : "" }; }),
+      pick: blobGet_("seatLive", "pick"), pub: (function (p) { return p ? { title: p.title, at: p.at, mode: p.mode } : null; })(blobGet_("seatLive", "pub")),
+      tickets: rows_("seatTickets").reduce(function (o, t) { o[t.sid] = t.n || 0; return o; }, {})
+    };
+  },
+  seatSave: function (d) {
+    need_(d.data && typeof d.data === "object", "저장할 자료가 없어요.");
+    var cur = blobGet_("blobs", "store");
+    if (cur && cur.__at && d.data.__at && cur.__at > d.data.__at) return { stale: true }; // 다른 컴퓨터에서 더 최근에 저장했어요
+    var n = blobPut_("blobs", "store", d.data);
+    // 하루 한 번 자동 백업
+    var today = dayStr_(), has = rows_("seatBk").some(function (r) { return r.key === "bk:" + today + " 자동" && r.i === 0; });
+    if (!has) TEA.seatBackupNow({ auto: true });
+    return { size: n };
+  },
+  seatHistList: function () {
+    return rows_("seatHist").sort(function (a, b) { return String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)); })
+      .map(function (h) { return { file: h.id, id: h.id, mode: h.mode, title: h.title, rosterId: h.rosterId, rosterName: h.rosterName, layoutName: h.layoutName, count: h.count, createdAt: h.createdAt }; });
+  },
+  seatHistGet: function (d) { var h = rows_("seatHist").filter(function (x) { return x.id === d.file; })[0]; return h ? JSON.parse(h.body || "null") : null; },
+  seatHistSave: function (d) {
+    var r = d.record || {};
+    var body = JSON.stringify(r);
+    need_(body.length < CHUNK * 1.2, "자리표가 너무 커서 저장하지 못했어요.");
+    var id = r.file || r.id || id_(), h = rows_("seatHist").filter(function (x) { return x.id === id; })[0];
+    var row = { id: id, mode: r.mode || "classroom", title: str_(r.title, 40), rosterId: r.rosterId || "", rosterName: str_(r.rosterName, 30), layoutName: str_(r.layoutName, 40),
+                count: (r.students || []).length, createdAt: r.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString(), body: body };
+    if (h) { row._row = h._row; save_("seatHist", row); var L = rows_("seatHist"); L[L.indexOf(h)] = row; }
+    else insert_("seatHist", [row]);
+    if (rows_("seatHist").length > 300) { var all = rows_("seatHist").sort(function (a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); }); rewrite_("seatHist", all.slice(0, 300)); }
+    return id;
+  },
+  seatHistDelete: function (d) { rewrite_("seatHist", rows_("seatHist").filter(function (x) { return x.id !== d.file; })); return true; },
+  seatBackupNow: function (d) {
+    var st = blobGet_("blobs", "store");
+    if (!st) return "";
+    var name = d && d.auto ? dayStr_() + " 자동" : Utilities_fmt_(now_());
+    blobPut_("seatBk", "bk:" + name, st);
+    // 백업은 최근 10개만
+    var names = [];
+    rows_("seatBk").forEach(function (r) { if (r.i === 0 && r.key.indexOf("bk:") === 0) names.push(r.key); });
+    names.sort().reverse().slice(10).forEach(function (k) { blobDel_("seatBk", k); });
+    return name;
+  },
+  seatBackupList: function () {
+    var out = [];
+    rows_("seatBk").forEach(function (r) { if (r.i === 0 && r.key.indexOf("bk:") === 0) out.push({ name: r.key.slice(3) }); });
+    return out.sort(function (a, b) { return b.name.localeCompare(a.name); });
+  },
+  seatBackupRestore: function (d) { return blobGet_("seatBk", "bk:" + d.name); },
+  // 학생 화면에 자리표 게시 (학급 허브 학생만)
+  seatPublish: function (d) {
+    var r = d.record || {}, ids = {};
+    rows_("students").forEach(function (s) { if (s.active) ids[s.id] = 1; });
+    var seats = {};
+    Object.keys(r.seats || {}).forEach(function (k) { if (ids[r.seats[k]]) seats[k] = r.seats[k]; });
+    need_(Object.keys(seats).length, "학급 허브 학생 계정으로 만든 자리표만 게시할 수 있어요. ('우리 반 (학급 허브)' 명단으로 배치해 주세요)");
+    blobPut_("seatLive", "pub", { title: str_(r.title, 40), mode: r.mode || "classroom", kind: r.kind, grid: r.grid, groups: r.groups || null, tables: r.tables || null, seats: seats, at: now_() });
+    return { count: Object.keys(seats).length };
+  },
+  seatUnpublish: function () { blobDel_("seatLive", "pub"); return true; },
+  // 자리 고르기 : 선택권 있는 학생이 자기 자리를 골라요
+  seatPickOpen: function (d) {
+    var p = d.plan || {};
+    need_(p.grid && p.grid.length, "좌석표가 없어요.");
+    var ids = rows_("students").filter(function (s) { return s.active; }).map(function (s) { return s.id; });
+    var cur = blobGet_("seatLive", "pick");
+    var keep = cur && cur.open && cur.sig === p.sig ? cur.picks || {} : {};
+    var pick = { id: cur && cur.open && cur.sig === p.sig ? cur.id : id_(), open: true, sig: p.sig || "", title: str_(p.title, 40), mode: p.mode || "classroom", kind: p.kind, grid: p.grid,
+                 groups: p.groups || null, tables: p.tables || null, genderMode: p.genderMode || "", colGender: p.colGender || {}, fixed: p.fixed || {},
+                 students: (p.students || []).filter(function (x) { return ids.indexOf(x) >= 0; }), picks: keep, at: now_() };
+    blobPut_("seatLive", "pick", pick);
+    var has = rows_("seatTickets").filter(function (t) { return t.n > 0 && pick.students.indexOf(t.sid) >= 0; });
+    batch_(function () { has.forEach(function (t) { note_(t.sid, "🙋 자리 고르기 시간이에요! '자리 배치 보기'에서 앉고 싶은 자리를 골라요. (선택권 " + t.n + "장)", "seat"); }); });
+    return { pick: pick, withTicket: has.length };
+  },
+  seatPickGet: function () { return blobGet_("seatLive", "pick"); },
+  seatPickUpdate: function (d) { // 선생님이 고정 자리를 바꾸면 학생 화면에도
+    var pick = blobGet_("seatLive", "pick");
+    need_(pick && pick.open, "자리 고르기가 열려 있지 않아요.");
+    if (d.fixed) pick.fixed = d.fixed;
+    blobPut_("seatLive", "pick", pick);
+    return pick;
+  },
+  seatPickClose: function () {
+    var pick = blobGet_("seatLive", "pick");
+    if (!pick) return null;
+    pick.open = false; pick.closedAt = now_();
+    blobPut_("seatLive", "pick", pick);
+    return pick;
+  },
+  ticketsSet: function (d) {
+    (d.sids || []).forEach(function (sid) {
+      if (!student_(sid)) return;
+      var n = d.n != null ? int_(d.n, 0) : tickets_(sid) + int_(d.delta, 0);
+      setTickets_(sid, Math.min(99, n));
+    });
+    return rows_("seatTickets").reduce(function (o, t) { o[t.sid] = t.n || 0; return o; }, {});
+  },
+
   /* ----- 설정 ----- */
   settingsSave: function (d) {
     if (d.className != null) setSetting_("className", str_(d.className, 20));
@@ -1161,6 +1564,8 @@ var TEA = {
     if (d.allowNameChange != null) setSetting_("allowNameChange", d.allowNameChange ? "true" : "false");
     if (d.musicPrice != null) setSetting_("musicPrice", String(Math.max(0, int_(d.musicPrice, 0))));
     if (d.musicOpen != null) setSetting_("musicOpen", d.musicOpen ? "true" : "false");
+    if (d.musicLimit != null) setSetting_("musicLimit", String(Math.max(0, Math.min(60, int_(d.musicLimit, 0))))); // 한 곡 최대 재생(분), 0 = 끝까지
+    if (d.musicAuto != null) setSetting_("musicAuto", d.musicAuto ? "true" : "false");     // 끝나면 자동으로 다음 뽑기
     return true;
   },
   teacherPwChange: function (d) {
@@ -1196,7 +1601,7 @@ var TEA = {
   },
   resetAll: function (d) {
     need_(d.confirm === "초기화", "확인 글자를 정확히 입력해 주세요.");
-    ["ledger", "events", "contribs", "music", "roleLogs", "assigns", "terms", "apps", "evals", "notes"].forEach(function (k) { rewrite_(k, []); });
+    ["ledger", "events", "contribs", "music", "roleLogs", "assigns", "terms", "apps", "evals", "notes", "marks", "seatLive", "seatTickets", "blobs", "seatBk", "seatHist"].forEach(function (k) { rewrite_(k, []); });
     setSetting_("rolePhase", "none");
     rows_("devices").forEach(function (x) { if (x.holder) { x.holder = ""; save_("devices", x); } });
     if (!d.keepStudents) rewrite_("students", []);
@@ -1207,7 +1612,7 @@ var TEA = {
 
 function statsOf_() {
   var tables = {}, total = 0;
-  Object.keys(T).forEach(function (k) { tables[k] = rows_(k).length; if (LOG_TABLES.indexOf(k) >= 0) total += tables[k]; });
+  Object.keys(T).forEach(function (k) { tables[k] = count_(k); if (LOG_TABLES.indexOf(k) >= 0) total += tables[k]; });
   return { tables: tables, total: total, level: total >= DATA_DANGER ? "danger" : total >= DATA_WARN ? "warn" : "ok", warnAt: DATA_WARN, dangerAt: DATA_DANGER };
 }
 

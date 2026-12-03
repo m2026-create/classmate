@@ -32,13 +32,28 @@
   let volume = clampVol(parseInt(localStorage.getItem(VOL_KEY) || "70", 10));
 
   let className = "";
+  // ⏱ 한 곡 재생 시간 제한(분, 0 = 끝까지) · 끝나면 자동으로 다음 편지 뽑기 (선생님 설정, 서버에 저장)
+  let limitMin = 0, autoNext = false, countdown = null;
+  function applySettings(st) {
+    if (!st) return;
+    if (window.__limitTest) st = window.__limitTest;
+    limitMin = Math.max(0, +st.musicLimit || 0); autoNext = !!st.musicAuto;
+    if ($("limitMin") && document.activeElement !== $("limitMin")) $("limitMin").value = limitMin;
+    if ($("autoNext")) $("autoNext").checked = autoNext;
+    if ($("modeInfo")) $("modeInfo").textContent = (limitMin ? "한 곡 " + limitMin + "분까지" : "노래 끝까지") + " · " + (autoNext ? "끝나면 자동으로 다음 뽑기" : "끝나면 선생님이 뽑기");
+  }
+  async function saveSettings() {
+    limitMin = Math.max(0, Math.min(60, parseInt($("limitMin").value, 10) || 0)); autoNext = $("autoNext").checked;
+    applySettings({ musicLimit: limitMin, musicAuto: autoNext });
+    try { await C.T("settingsSave", { musicLimit: limitMin, musicAuto: autoNext }); C.toast("⏱ 재생 설정을 저장했어요", "ok"); } catch (e) { C.err(e); }
+  }
   async function startPlay() {
     C.onAuthLost = () => needLogin();
     try { await C.ready(); } catch (e) { return C.err(e); }
     if (C.tTok()) {
       try {
-        const r = await C.T("tState", { since: -1 });
-        lastVersion = r.version; requests = r.music; className = r.settings.className;
+        const r = await C.T("tState", { since: -1, only: ["music", "settings"] });
+        lastVersion = r.version; requests = r.music; className = r.settings.className; applySettings(r.settings);
         return boot();
       } catch (e) {}
     }
@@ -74,13 +89,13 @@
     setInterval(async () => {
       if (document.hidden) return;
       try {
-        const r = await C.T("tState", { since: lastVersion });
-        if (!r.unchanged) { lastVersion = r.version; requests = r.music; renderPool(); }
+        const r = await C.T("tState", { since: lastVersion, only: ["music", "settings"] }); // (음악·설정만 가볍게)
+        if (!r.unchanged) { lastVersion = r.version; requests = r.music; applySettings(r.settings); renderPool(); }
       } catch (e) {}
     }, 6000);
   }
   let lastVersion = -1;
-  const MARKUP = "<div id=\"fileWarn\" hidden></div>\n<section class=\"draw-view\" id=\"drawView\">\n  <div class=\"machine\" id=\"machine\"><div class=\"dome\" id=\"dome\"></div><div class=\"body\"><div class=\"label\">MUSIC ♪</div><div class=\"slot\"></div><div class=\"knob\"></div></div></div>\n  <div class=\"pool-count\">뽑기 상자 속 편지 <b id=\"poolCount\">0</b>통</div>\n  <button class=\"pbtn pink lg draw-btn\" id=\"drawBtn\" type=\"button\">두근두근 뽑기! 🎲</button>\n  <div class=\"draw-opts\"><label class=\"check\"><input type=\"checkbox\" id=\"includePlayed\"> 이미 들은 곡도 뽑기 상자에 넣기</label><div class=\"small\" id=\"poolInfo\"></div></div>\n</section>\n<section class=\"play-view\" id=\"playView\" hidden>\n  <article class=\"pcard paper letter-panel\">\n    <div class=\"to\">To. <span data-classname>우리 반</span> 친구들</div>\n    <div class=\"song\" id=\"lpSong\"></div>\n    <div class=\"from\">From. <b id=\"lpName\"></b></div>\n    <div class=\"body\" id=\"lpStory\"></div>\n  </article>\n  <div class=\"player-panel\">\n    <div class=\"player-box\" id=\"playerBox\">\n      <div id=\"player\"></div>\n      <div class=\"ad-cover\" id=\"adCover\">\n        <div class=\"bunny\">@@STAR@@</div>\n        <div class=\"msg\" id=\"adMsg\">노래를 불러오는 중이에요</div>\n        <div class=\"sub\">두근두근 잠시만 기다려요 🎵</div>\n        <div class=\"dots\"><span></span><span></span><span></span></div>\n        <button class=\"pbtn sm white\" id=\"peekBtn\" type=\"button\" title=\"가림막 잠깐 열기 (건너뛰기 버튼 누르기)\" style=\"position:absolute;right:10px;bottom:10px;opacity:.55\">👀</button>\n      </div>\n      <div class=\"peek-bar\" id=\"peekBar\" hidden><button class=\"pbtn sm yellow\" id=\"unpeekBtn\" type=\"button\">🙈</button></div>\n      <div class=\"player-msg\" id=\"playerMsg\" hidden></div>\n    </div>\n    <div class=\"controls\">\n      <button class=\"pbtn green\" id=\"playPauseBtn\" type=\"button\">⏸ 잠깐 멈춤</button>\n      <button class=\"pbtn white\" id=\"restartBtn\" type=\"button\">⏮ 처음부터</button>\n      <div class=\"volume\"><span class=\"ic\" id=\"muteIc\" title=\"소리 끄기/켜기\">🔊</span><input type=\"range\" id=\"volume\" min=\"0\" max=\"100\" step=\"1\" value=\"70\" aria-label=\"볼륨\"><span class=\"val\" id=\"volVal\">70</span></div>\n    </div>\n    <div class=\"controls\">\n      <button class=\"pbtn pink\" id=\"nextBtn\" type=\"button\">🎁 다음 편지 뽑기</button>\n      <button class=\"pbtn navy\" id=\"backBtn\" type=\"button\">📦 뽑기 화면으로</button>\n    </div>\n    <div class=\"pcard lemon ended-banner\" id=\"endedBanner\" hidden>🎉 노래가 끝났어요! 다음 편지를 뽑아 볼까요?</div>\n  </div>\n</section>".replace("@@STAR@@", PX.svg("star"));
+  const MARKUP = "<div id=\"fileWarn\" hidden></div>\n<section class=\"draw-view\" id=\"drawView\">\n  <div class=\"machine\" id=\"machine\"><div class=\"dome\" id=\"dome\"></div><div class=\"body\"><div class=\"label\">MUSIC ♪</div><div class=\"slot\"></div><div class=\"knob\"></div></div></div>\n  <div class=\"pool-count\">뽑기 상자 속 편지 <b id=\"poolCount\">0</b>통</div>\n  <button class=\"pbtn pink lg draw-btn\" id=\"drawBtn\" type=\"button\">두근두근 뽑기! 🎲</button>\n  <div class=\"draw-opts\"><label class=\"check\"><input type=\"checkbox\" id=\"includePlayed\"> 이미 들은 곡도 뽑기 상자에 넣기</label><div class=\"small\" id=\"poolInfo\"></div>\n    <div class=\"limit-opts\"><span>⏱ 한 곡</span><input class=\"pinput sm\" id=\"limitMin\" type=\"number\" min=\"0\" max=\"60\" value=\"0\" style=\"width:70px\"><span>분까지 (0 = 끝까지)</span>\n      <label class=\"check\"><input type=\"checkbox\" id=\"autoNext\"> 끝나면 자동으로 다음 편지 뽑기</label><button class=\"pbtn sm\" id=\"saveLimit\" type=\"button\">저장</button></div>\n    <div class=\"small\" id=\"modeInfo\"></div></div>\n</section>\n<section class=\"play-view\" id=\"playView\" hidden>\n  <article class=\"pcard paper letter-panel\">\n    <div class=\"to\">To. <span data-classname>우리 반</span> 친구들</div>\n    <div class=\"song\" id=\"lpSong\"></div>\n    <div class=\"from\">From. <b id=\"lpName\"></b></div>\n    <div class=\"body\" id=\"lpStory\"></div>\n  </article>\n  <div class=\"player-panel\">\n    <div class=\"player-box\" id=\"playerBox\">\n      <div id=\"player\"></div>\n      <div class=\"ad-cover\" id=\"adCover\">\n        <div class=\"bunny\">@@STAR@@</div>\n        <div class=\"msg\" id=\"adMsg\">노래를 불러오는 중이에요</div>\n        <div class=\"sub\">두근두근 잠시만 기다려요 🎵</div>\n        <div class=\"dots\"><span></span><span></span><span></span></div>\n        <button class=\"pbtn sm white\" id=\"peekBtn\" type=\"button\" title=\"가림막 잠깐 열기 (건너뛰기 버튼 누르기)\" style=\"position:absolute;right:10px;bottom:10px;opacity:.55\">👀</button>\n      </div>\n      <div class=\"peek-bar\" id=\"peekBar\" hidden><button class=\"pbtn sm yellow\" id=\"unpeekBtn\" type=\"button\">🙈</button></div>\n      <div class=\"player-msg\" id=\"playerMsg\" hidden></div>\n    </div>\n    <div class=\"controls\">\n      <button class=\"pbtn green\" id=\"playPauseBtn\" type=\"button\">⏸ 잠깐 멈춤</button>\n      <button class=\"pbtn white\" id=\"restartBtn\" type=\"button\">⏮ 처음부터</button>\n      <div class=\"volume\"><span class=\"ic\" id=\"muteIc\" title=\"소리 끄기/켜기\">🔊</span><input type=\"range\" id=\"volume\" min=\"0\" max=\"100\" step=\"1\" value=\"70\" aria-label=\"볼륨\"><span class=\"val\" id=\"volVal\">70</span></div>\n    </div>\n    <div class=\"controls\">\n      <button class=\"pbtn pink\" id=\"nextBtn\" type=\"button\">🎁 다음 편지 뽑기</button>\n      <button class=\"pbtn navy\" id=\"backBtn\" type=\"button\">📦 뽑기 화면으로</button>\n      <span class=\"tag time-left\" id=\"timeLeft\" hidden></span>\n    </div>\n    <div class=\"pcard lemon ended-banner\" id=\"endedBanner\" hidden>🎉 노래가 끝났어요! 다음 편지를 뽑아 볼까요?</div>\n  </div>\n</section>".replace("@@STAR@@", PX.svg("star"));
   const BIND = [];
   function on(id, evt, fn) { BIND.push([id, evt, fn]); }
   function bindControls() { player = null; ytPromise = window.YT && window.YT.Player ? ytPromise : null; BIND.forEach((b) => $(b[0]).addEventListener(b[1], b[2])); }
@@ -96,9 +111,10 @@
     $("includePlayed").checked = localStorage.getItem(INC_KEY) === "1";
     $("volume").value = volume;
     $("volVal").textContent = volume;
-    C.T("tState", { since: -1 }).then((r) => {
+    C.T("tState", { since: -1, only: ["music", "settings"] }).then((r) => {
       lastVersion = r.version;
       requests = r.music;
+      applySettings(r.settings);
       document.querySelectorAll("[data-classname]").forEach((el) => (el.textContent = r.settings.className || "우리 반"));
       renderPool();
     }).catch(C.err);
@@ -145,6 +161,7 @@
   }
 
   async function draw() {
+    clearCountdown();
     if (drawing) return;
     const pool = getPool();
     if (!pool.length) {
@@ -171,6 +188,7 @@
     showPlayView(pick);
   }
 
+  on("saveLimit", "click", saveSettings);
   on("drawBtn", "click", draw);
   on("nextBtn", "click", draw);
   on("backBtn", "click", () => {
@@ -237,7 +255,7 @@
     $("lpName").textContent = r.name;
     $("lpStory").textContent = r.story;
     $("lpStory").scrollTop = 0;
-    $("endedBanner").hidden = true;
+    $("endedBanner").hidden = true; $("endedBanner").textContent = "";
     $("playerMsg").hidden = true;
     $("drawView").hidden = true;
     $("playView").hidden = false;
@@ -268,6 +286,9 @@
   }
 
   function resetGuard() {
+    clearCountdown();
+    guard.limitHit = false;
+    $("nextBtn").classList.remove("pulse");
     guard.lastTime = 0;
     guard.lastAdvanceAt = performance.now();
     guard.userPaused = false;
@@ -316,6 +337,7 @@
 
   function stopVideo() {
     current = null;
+    clearCountdown();
     clearPeek();
     if (player && typeof player.stopVideo === "function") {
       try {
@@ -333,13 +355,33 @@
     }
   }
 
-  function onEnded() {
+  function onEnded() { finishSong("ended"); }
+  // 노래가 끝났거나 정한 시간이 지났을 때
+  function finishSong(why) {
     if (guard.ended || !current) return;
     guard.ended = true;
+    if (why === "limit") { guard.limitHit = true; try { player.pauseVideo(); } catch (e) {} guard.userPaused = true; }
     uncover(true);
-    $("endedBanner").hidden = false;
-    $("playPauseBtn").textContent = "▶ 다시 듣기";
+    $("playPauseBtn").textContent = why === "limit" ? "▶ 이어 듣기" : "▶ 다시 듣기";
+    const head = why === "limit" ? "⏱ " + limitMin + "분이 지나서 노래를 멈췄어요." : "🎉 노래가 끝났어요!";
+    const left = getPool().length;
+    const b = $("endedBanner");
+    b.hidden = false;
+    if (autoNext && left) {
+      let n = 5;
+      b.innerHTML = head + ' <b id="cdText">' + n + '초 뒤에 다음 편지를 뽑아요</b> <button class="pbtn sm white" id="cdStop" type="button">그만</button>';
+      $("cdStop").onclick = () => { clearCountdown(); b.innerHTML = head + " 다음 편지를 뽑아 볼까요?"; $("nextBtn").classList.add("pulse"); };
+      countdown = setInterval(() => {
+        n--;
+        if (n <= 0) { clearCountdown(); draw(); return; }
+        if ($("cdText")) $("cdText").textContent = n + "초 뒤에 다음 편지를 뽑아요";
+      }, 1000);
+    } else {
+      b.innerHTML = head + (left ? " 다음 편지를 뽑아 볼까요?" : " 뽑기 상자가 비었어요 📭");
+      if (left) $("nextBtn").classList.add("pulse");
+    }
   }
+  function clearCountdown() { if (countdown) { clearInterval(countdown); countdown = null; } }
 
   // 화면(학생들이 보는 TV)에는 쉬운 문구만, 자세한 이유는 선생님 화면(음악 편지 관리)에 남겨요
   function onError(e) {
@@ -440,8 +482,17 @@
     }
     if (guard.covered) updateCoverMsg();
     guard.lastTime = t;
+    // ⏱ 재생 시간 제한 (광고 시간은 빼고, 노래 위치로 계산)
+    const lim = limitMin * 60, tl = $("timeLeft");
+    if (lim > 0 && !foreign) {
+      if (guard.limitHit && t < lim - 2) { guard.limitHit = false; guard.ended = false; } // 처음부터 다시 들으면 다시 재기
+      const rest = Math.max(0, Math.ceil(lim - t));
+      if (tl) { tl.hidden = false; tl.textContent = "⏱ 남은 시간 " + Math.floor(rest / 60) + ":" + String(rest % 60).padStart(2, "0"); }
+      if (t >= lim && st === 1 && !guard.limitHit) finishSong("limit");
+    } else if (tl) tl.hidden = true;
   }
   window._playGuard = guard; // (테스트용)
+  window._playApply = (st) => { window.__limitTest = st; applySettings(st); }; // (테스트용 : 6분 대신 몇 초로)
 
   /* ---------- 조작 버튼 ---------- */
   function applyVolume() {

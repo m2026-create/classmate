@@ -125,3 +125,9 @@ body.play-page { overflow-x: hidden; }
 .pool-count, .machine .label, .reveal .who, .letter-panel .song, .letter-panel .from, .ad-cover .msg, .volume .val { font-family: var(--font-b); font-weight: 700; }
 .reveal .who small, .letter-panel .to, .letter-panel .body, .ad-cover .sub, .player-msg { font-family: var(--font); font-weight: 400; }
 @media (max-width: 860px) { .letter-panel .body { font-size: 15px; } }
+
+/* ⏱ 재생 시간 제한 */
+.limit-opts { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; }
+.time-left { align-self: center; font-size: 15px; background: var(--lemon, #ffe48a); padding: 6px 10px; }
+#nextBtn.pulse { animation: nextpulse 0.8s steps(2) infinite; }
+@keyframes nextpulse { 50% { transform: translateY(-3px); filter: brightness(1.15); } }

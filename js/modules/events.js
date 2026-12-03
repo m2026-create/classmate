@@ -19,7 +19,12 @@
       '<div class="cards">' + (evs.map((e, i) => '<div class="pcard ev-card ' + COLORS[i % COLORS.length] + '" data-id="' + esc(e.id) + '"><div class="row"><h3 class="grow" style="margin:0">' + esc(e.title) + '</h3><span class="tag ' + ST[e.status][1] + '">' + ST[e.status][0] + "</span></div>" +
         '<div class="meta">' + period(e) + (e.perMax ? " · 1인 최대 " + e.perMax : "") + " · 참여 " + e.people + "명</div>" +
         (e.reward ? '<div class="reward">🎁 ' + esc(e.reward) + "</div>" : "") + (e.desc ? '<div class="small mb">' + esc(e.desc) + "</div>" : "") +
-        C.pbar(e.total, e.goal) + '<div class="row mt">' +
+        C.pbar(e.total, e.goal) +
+        // 성공한 이벤트 : 선생님이 승인하면 학생 화면 양옆에 게시 (기본 7일)
+        (e.status === "success" ? '<div class="row mt">' + (e.postUntil > Date.now()
+          ? '<span class="tag ok">📢 학생 화면에 게시 중 (~' + C.fmt(e.postUntil).split(" ")[0] + ')</span><button class="pbtn sm red" data-a="unpost">게시 삭제</button>'
+          : '<button class="pbtn sm green" data-a="post">📢 성공 게시 승인</button><span class="small">학생 화면 양옆에 일주일 동안 보여요</span>') + "</div>" : "") +
+        '<div class="row mt">' +
         '<button class="pbtn sm" data-a="tv">' + PX.svg("tv") + "현황판</button><button class=\"pbtn sm white\" data-a=\"who\">누가 냈나</button>" +
         (e.status === "open" ? '<button class="pbtn sm white" data-a="edit">고치기</button><button class="pbtn sm yellow" data-a="failed">실패 처리</button><button class="pbtn sm red" data-a="canceled">취소</button>' : "") +
         (e.status !== "open" || !e.total ? '<button class="pbtn sm white" data-a="del">삭제</button>' : "") + "</div></div>").join("") ||
@@ -33,6 +38,8 @@
       if (a === "tv") return tv(ctx, ev.id);
       if (a === "who") return who(ctx, ev);
       if (a === "edit") return edit(ctx, ev);
+      if (a === "post") return ctx.act(b, "eventPost", { id: ev.id, on: true, days: 7 }, "📢 학생 화면에 일주일 동안 게시해요");
+      if (a === "unpost") { if (await C.confirm("성공 이벤트 게시를 내릴까요? 학생 화면에서 바로 사라져요.", "게시 삭제", true)) ctx.act(b, "eventPost", { id: ev.id, on: false }, "게시를 내렸어요"); return; }
       if (a === "del") { if (await C.confirm("'" + esc(ev.title) + "' 이벤트를 목록에서 지울까요?", "삭제", true)) ctx.act(b, "eventDelete", { id: ev.id }, "지웠어요"); return; }
       if (a === "failed" || a === "canceled") {
         const word = a === "failed" ? "실패 처리" : "취소";

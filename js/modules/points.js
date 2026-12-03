@@ -26,17 +26,25 @@
     cnt();
     C.$("#all").onclick = () => { st.forEach((s) => sel.add(s.id)); C.$$(".pick", el).forEach((p) => p.classList.add("on")); cnt(); };
     C.$("#none").onclick = () => { sel.clear(); C.$$(".pick", el).forEach((p) => p.classList.remove("on")); cnt(); };
+    // ⚡ 화면에 먼저 보여 주고, 서버 저장은 뒤에서 (저장이 실패하면 알려 주고 원래대로 돌려요)
     const run = (btn, action) => {
       if (!sel.size) return C.toast("먼저 친구를 골라 주세요");
-      const amount = Number(C.$("#amt").value), ids = Array.from(sel);
-      ctx.act(btn, action, { ids, amount, reason: C.$("#why").value }, (r) => {
-        setTimeout(() => ids.forEach((id) => {
-          const card = C.$('.pick[data-id="' + id + '"]');
-          if (card && !(r.short || []).some(() => false)) { const p = document.createElement("span"); p.className = "pop-num" + (action === "pointsTake" ? " minus" : ""); p.textContent = (action === "pointsTake" ? "-" : "+") + amount; card.appendChild(p); }
-        }), 30);
-        if (r.short && r.short.length) C.toast("포인트가 모자라서 못 뺀 친구: " + r.short.join(", "), "error");
-        return action === "pointsGive" ? "🪙 " + r.count + "명에게 " + amount + " 지급!" : "↩️ " + r.count + "명에게서 " + amount + " 회수";
+      const amount = Math.floor(Number(C.$("#amt").value)), ids = Array.from(sel), take = action === "pointsTake";
+      if (!(amount >= 1)) return C.toast("1 이상으로 적어 주세요");
+      let n = 0;
+      ids.forEach((id) => {
+        if (take && ctx.bal(id) < amount) return;
+        n++;
+        ctx.D.balances[id] = ctx.bal(id) + (take ? -amount : amount);
+        const card = C.$('.pick[data-id="' + id + '"]');
+        if (!card) return;
+        const pp = card.querySelector(".p"); if (pp) pp.lastChild.textContent = " " + C.num(ctx.bal(id));
+        const pop = document.createElement("span"); pop.className = "pop-num" + (take ? " minus" : ""); pop.textContent = (take ? "-" : "+") + amount; card.appendChild(pop);
       });
+      C.toast((take ? "↩️ " + n + "명에게서 " + amount + " 회수" : "🪙 " + n + "명에게 " + amount + " 지급!") + " (저장 중…)", "ok");
+      ctx.send(action, { ids, amount, reason: C.$("#why").value }).then((r) => {
+        if (r && r.short && r.short.length) C.toast("포인트가 모자라서 못 뺀 친구: " + r.short.join(", "), "error");
+      }).catch(() => {});
     };
     C.$("#give").onclick = (e) => run(e.currentTarget, "pointsGive");
     C.$("#take").onclick = async (e) => { const b = e.currentTarget; if (await C.confirm("고른 " + sel.size + "명에게서 " + C.$("#amt").value + " " + pt + "를 회수할까요?", "회수", true)) run(b, "pointsTake"); };

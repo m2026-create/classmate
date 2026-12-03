@@ -59,6 +59,6 @@
   Hub.register({
     id: "ledger", order: 50, icon: "clip", color: "peach", title: "포인트 기록",
     teacher: { title: "포인트 기록", desc: "누가 언제 얼마나 · 학생별 합계 · 내려받기", render: teacher },
-    student: { title: "내 포인트 기록", desc: "받고 쓴 기록", order: 30, render: student },
+    student: { title: "내 포인트 기록", desc: "받고 쓴 기록", order: 30, live: true, render: student },
   });
 })();

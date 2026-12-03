@@ -10,11 +10,37 @@
      학생: '로그인 유지'를 고르면 이 기기에 계속 기억(localStorage), 아니면 창을 닫으면 사라짐(sessionStorage) */
   const SK = "hub-student-token", TK = "hub-teacher-token";
   function safe(fn, d) { try { return fn(); } catch (e) { return d; } }
-  C.sTok = () => safe(() => sessionStorage.getItem(SK) || localStorage.getItem(SK), "") || "";
+  /* '로그인 유지'를 끈 학생 : 브라우저가 탭을 되살려도(크롬 '이전 탭 열기', 태블릿) 로그인이 남지 않게
+     · 창을 닫고 1분이 지나 다시 열면 로그아웃   · 30분 동안 아무것도 안 하면 로그아웃 */
+  const SEEN = "hub-s-seen", LEFT = "hub-s-left", IDLE_MS = 30 * 60000, AWAY_MS = 60000;
+  function sessionValid() {
+    const now = Date.now(), seen = +sessionStorage.getItem(SEEN) || 0, left = +sessionStorage.getItem(LEFT) || 0;
+    if ((left && now - left > AWAY_MS) || (seen && now - seen > IDLE_MS)) {
+      sessionStorage.removeItem(SK); sessionStorage.removeItem(SEEN); sessionStorage.removeItem(LEFT);
+      try { sessionStorage.removeItem("hub.scache"); } catch (e) {}
+      return false;
+    }
+    return true;
+  }
+  // 페이지를 열 때(되살릴 때) 한 번만 검사 — 화면을 보고 있는 도중에는 갑자기 끊기지 않음
+  safe(() => { if (sessionStorage.getItem(SK) && sessionValid()) { sessionStorage.removeItem(LEFT); sessionStorage.setItem(SEEN, String(Date.now())); } });
+  C.sTok = () => safe(() => localStorage.getItem(SK) || sessionStorage.getItem(SK), "") || "";
   C.setSTok = (t, remember) => safe(() => {
-    sessionStorage.removeItem(SK); localStorage.removeItem(SK);
-    if (t) (remember ? localStorage : sessionStorage).setItem(SK, t);
+    sessionStorage.removeItem(SK); localStorage.removeItem(SK); sessionStorage.removeItem(LEFT);
+    if (t) { (remember ? localStorage : sessionStorage).setItem(SK, t); sessionStorage.setItem(SEEN, String(Date.now())); }
   });
+  // 학생이 화면을 쓰는 동안은 '방금 썼어요' 표시, 창을 닫을(떠날) 때는 시간 기록
+  (function () {
+    let last = 0;
+    const touch = () => { const now = Date.now(); if (now - last > 15000) { last = now; safe(() => { if (sessionStorage.getItem(SK)) sessionStorage.setItem(SEEN, String(now)); }); } };
+    ["pointerdown", "keydown", "touchstart"].forEach((ev) => addEventListener(ev, touch, { passive: true, capture: true }));
+    addEventListener("pagehide", () => safe(() => { if (sessionStorage.getItem(SK)) sessionStorage.setItem(LEFT, String(Date.now())); }));
+    addEventListener("pageshow", (e) => safe(() => {
+      if (!sessionStorage.getItem(SK)) return;
+      if (sessionValid()) sessionStorage.removeItem(LEFT);
+      else if (e.persisted) location.reload(); // 뒤로가기 캐시로 되살아난 화면 → 로그인 화면으로
+    }));
+  })();
   C.sRemembered = () => safe(() => !!localStorage.getItem(SK), false);
   C.tTok = () => safe(() => localStorage.getItem(TK), "") || "";
   C.setTTok = (t) => safe(() => (t ? localStorage.setItem(TK, t) : localStorage.removeItem(TK)));
@@ -52,17 +78,24 @@
     return res.json();
   }
 
+  // ⚡ 쓰기 요청에 '지금 가진 자료 버전'을 같이 보내면, 서버가 바뀐 자료만 같이 돌려줘요 (한 번 묻고 끝)
+  C.tvProvider = null; C.onState = null; C.onMe = null;
   C.call = async function (action, data, who) {
     const token = who === "teacher" ? C.tTok() : who === "student" ? C.sTok() : "";
+    const req = { action, token, data: data || {} };
+    if (who === "teacher" && action !== "tState" && C.tvProvider) { const tv = C.tvProvider(); if (tv) req.tv = tv; }
+    if (who === "student" && C.onMe) req.wantMe = 1;
     let last;
     for (let i = 0; i < 3; i++) {
       try {
-        const r = await send({ action, token, data: data || {} });
+        const r = await send(req);
         if (r && r.error) {
           if (r.error === "AUTH_S") { C.setSTok(""); C.onAuthLost && C.onAuthLost("student"); }
           if (r.error === "AUTH_T") { C.setTTok(""); C.onAuthLost && C.onAuthLost("teacher"); }
           throw new AppError(r.error, r.message);
         }
+        if (r && r.state && C.onState) C.onState(r.state);
+        if (r && r.me && C.onMe) C.onMe(r.me);
         return r ? r.data : null;
       } catch (e) {
         if (e instanceof AppError) throw e;

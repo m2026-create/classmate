@@ -20,7 +20,8 @@
       "<p>쌓인 기록 <b>" + C.num(ds.total) + "줄</b> (주의 " + C.num(ds.warnAt) + " · 위험 " + C.num(ds.dangerAt) + ") · 학생 " + ds.tables.students + "명 · 포인트 기록 " + C.num(ds.tables.ledger) + " · 이벤트 참여 " + C.num(ds.tables.contribs) + " · 음악 편지 " + C.num(ds.tables.music) + "</p>" +
       '<div class="pbar"><i style="width:' + pct + '%"></i><b>' + Math.round(pct) + "%</b></div>" +
       '<p class="small">기록은 선생님 구글 시트에 쌓여요. 많아질수록 느려지니 학기마다 <b>백업 → 정리</b>를 권해요.</p>' +
-      '<div class="row"><button class="pbtn" id="bk">📦 지금 백업 (시트 사본 만들기)</button></div>' +
+      '<div class="row"><button class="pbtn" id="bk">📦 지금 백업 (시트 사본 만들기)</button><button class="pbtn white" id="rr">🔄 시트에서 다시 읽기</button></div>' +
+      '<p class="small">⚡ 빠르게 보여 주려고 서버가 시트 사본을 잠깐 기억해요. 구글 시트를 <b>직접 손으로 고쳤다면</b> [시트에서 다시 읽기]를 눌러 주세요.</p>' +
       '<h3 class="mt">🧹 오래된 기록 정리</h3><div class="row"><span>이 날짜 이전 포인트 기록을 학생별 "이월" 한 줄로 합쳐요</span><input class="pinput sm" type="date" id="cb" value="' + C.dayStr(Date.now() - 90 * 864e5) + '"></div>' +
       '<label class="check mt"><input type="checkbox" id="cm" checked> 들었거나 거절된 음악 편지도 지우기</label><div class="row mt"><button class="pbtn yellow" id="cl">정리하기 (잔액은 그대로)</button></div>' +
       '<h3 class="mt">🔁 새 학년 초기화</h3><p class="small">포인트·이벤트·음악 기록을 모두 지워요.</p>' +
@@ -36,6 +37,7 @@
       const r = await C.T("backup", {});
       C.alert("📦 백업 완료!\n<b>" + esc(r.name) + "</b>\n구글 드라이브에 저장됐어요." + (r.url ? '\n<a href="' + esc(r.url) + '" target="_blank" rel="noopener">열어 보기</a>' : ""));
     });
+    C.$("#rr").onclick = (e) => ctx.act(e.target, "cacheReset", {}, "🔄 시트에서 다시 읽었어요");
     C.$("#cl").onclick = async (e) => {
       const b = e.target, before = C.dayStart(C.$("#cb").value);
       if (!before) return C.toast("날짜를 골라 주세요", "error");
