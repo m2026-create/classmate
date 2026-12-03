@@ -131,3 +131,8 @@ body.play-page { overflow-x: hidden; }
 .time-left { align-self: center; font-size: 15px; background: var(--lemon, #ffe48a); padding: 6px 10px; }
 #nextBtn.pulse { animation: nextpulse 0.8s steps(2) infinite; }
 @keyframes nextpulse { 50% { transform: translateY(-3px); filter: brightness(1.15); } }
+
+/* 남은 시간 (화면 위 큰 표시) */
+.time-big { position: absolute; top: 10px; left: 10px; z-index: 6; background: rgba(255, 228, 138, .95); color: #4a3216; border: 3px solid #4a3216; border-radius: 10px; padding: 6px 12px; font-size: 22px; font-weight: 700; box-shadow: 3px 3px 0 #4a3216; pointer-events: none; }
+.time-big.warn, .time-left.warn { background: #ffb3b3; animation: tl-blink 1s steps(2) infinite; }
+@keyframes tl-blink { 50% { opacity: .55; } }
