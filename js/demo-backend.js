@@ -208,8 +208,8 @@ function doGet() {
    · 캐시는 6시간 지나거나 지워지면 시트에서 다시 읽어요. (시트를 손으로 고쳤다면 설정 → '시트에서 다시 읽기')
    · TV2 : { s: 스키마, k: 캐시 열쇠, n: 다음 번호, v: 전체 버전, t: { 표이름: [버전, 조각 수, 줄 수] } }
    --------------------------------------------------------------------- */
-var SCHEMA_V = "hub-2026-12-03e";
-var BUILD = "2026-12-03h"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
+var SCHEMA_V = "hub-2026-12-03f";
+var BUILD = "2026-12-03i"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
 var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false, _pend = {}, _next = {};
 function cache_() { return CacheService.getScriptCache(); }
 function tvLoad_(fresh) {
@@ -492,11 +492,22 @@ function dayStr_(ts) {
 }
 function role_(id) { return rows_("roles").filter(function (r) { return r.id === id; })[0]; }
 function roleItems_(r) { try { return JSON.parse(r.items || "[]"); } catch (e) { return []; } }
-function roleView_(r) { var o = clean_(r); o.items = roleItems_(r); o.roster = roleRoster_(r); o.signWhen = signWhen_(r); return o; }
+function roleView_(r) { var o = clean_(r); o.items = roleItems_(r); o.roster = roleRoster_(r); o.signWhen = signWhen_(r); o.tools = roleTools_(r); return o; }
 // 명단 체크 대상 (비어 있으면 반 전체)
 function roleRoster_(r) { try { var a = JSON.parse(r.roster || "[]"); return Array.isArray(a) ? a.map(String) : []; } catch (e) { return []; } }
 // 선생님께 검사받는 때 (기기 대여는 기본 '오후')
-function signWhen_(r) { return r.signWhen || (r.tool === "device" ? "오후" : ""); }
+function signWhen_(r) { return r.signWhen || (hasTool_(r, "device") ? "오후" : ""); }
+// 역할마다 켜고 끄는 기능 : check(명단 체크) · tasks(할 일 체크) · device(디벗 보관 확인)
+function roleTools_(r) { var a = String(r.tool || "").split(",").filter(function (t) { return ["check", "tasks", "device"].indexOf(t) >= 0; }); return a.length ? a : ["check"]; }
+function hasTool_(r, t) { return roleTools_(r).indexOf(t) >= 0; }
+// 예전 모양 기록도 새 모양 {check, tasks, device}으로
+function dayData_(l) {
+  var x = {}; try { x = JSON.parse(l.data || "{}"); } catch (e) {}
+  if (l.kind === "save") return x;
+  if (l.kind === "check") return { check: x };
+  if (l.kind === "tasks") return { tasks: { items: x.items || [], done: x.done || [] } };
+  return {};
+}
 function myRoleIds_(sid) {
   return rows_("assigns").filter(function (a) { return a.sid === sid; }).map(function (a) { return a.roleId; })
     .filter(function (id) { var r = role_(id); return r && r.active; });
@@ -512,7 +523,7 @@ function roleGate_(me, roleId, rtok) {
   return r;
 }
 function ensureDevices_(r) {
-  if (r.tool !== "device") return;
+  if (!hasTool_(r, "device")) return;
   var n = Math.max(1, Math.min(60, int_(r.devices, 28)));
   var have = rows_("devices").filter(function (d) { return d.roleId === r.id; });
   var news = [];
@@ -524,7 +535,7 @@ var DEFAULT_ROLES = [
   { name: "급식당번", icon: "bowl", tool: "tasks", label: "배식 받은 친구", items: ["배식대 준비하기", "친구들 배식 돕기", "식판·잔반 정리하기"], slots: 2, male: 1, female: 1, desc: "점심시간 배식과 정리를 맡아요" },
   { name: "우유당번", icon: "milk", tool: "check", label: "우유", slots: 2, male: 1, female: 1, desc: "우유를 나눠 주고 받은 친구를 체크해요" },
   { name: "과학실매니저", icon: "flask", tool: "tasks", label: "함께 정리한 친구", items: ["실험 도구 정리하기", "실험대 닦기", "창문·전등 확인하기"], slots: 2, male: -1, female: -1, desc: "과학실을 깨끗하고 안전하게 지켜요" },
-  { name: "디벗관리자", icon: "tablet", tool: "device", devices: 28, slots: 2, male: 1, female: 1, desc: "디벗 대여·반납을 관리해요" },
+  { name: "디벗관리자", icon: "tablet", tool: "device", devices: 28, slots: 2, male: 1, female: 1, desc: "디벗이 제자리에 보관됐는지 확인해요" },
   { name: "과제도우미", icon: "clip", tool: "check", label: "과제", slots: 2, male: -1, female: -1, desc: "과제를 낸 친구를 체크해요" }
 ];
 function seedRoles_() {
@@ -532,7 +543,7 @@ function seedRoles_() {
   var list = DEFAULT_ROLES.map(function (x, i) {
     return { id: id_() + i, name: x.name, icon: x.icon, tool: x.tool, label: x.label || "", items: JSON.stringify(x.items || []), devices: x.devices || 0,
              slots: x.slots, male: x.male, female: x.female, desc: x.desc, active: true, order: i + 1,
-             basePt: 10, dailyPt: 1, rule: "매일 역할을 마치고 '오늘 역할 완료하기'를 누르면 1포인트!\n역할 기간이 끝나면 기본 10포인트를 받아요.\n선생님 평가에 따라 포인트를 더 받을 수 있어요." };
+             basePt: 10, dailyPt: 1, rule: "매일 할 일을 마치고 선생님께 검사받으면 1포인트!\n역할 기간이 끝나면 기본 10포인트를 받아요.\n선생님 평가에 따라 포인트를 더 받을 수 있어요." };
   });
   insert_("roles", list);
   list.forEach(ensureDevices_);
@@ -820,6 +831,26 @@ var PUB = {
   }
 };
 
+// 역할 하루 기록 저장 : {check:{label,checked,unchecked}, tasks:{items,done}, device:{count,stored}}
+function saveDay_(me, r, d) {
+  var tools = roleTools_(r), only = roleRoster_(r), data = {};
+  if (tools.indexOf("check") >= 0) {
+    var actives = rows_("students").filter(function (s) { return s.active && (!only.length || only.indexOf(s.id) >= 0); }).sort(function (a, b) { return a.num - b.num; }).map(function (s) { return s.id; });
+    var set = (d.checked || []).map(String);
+    data.check = { label: r.label || r.name, checked: actives.filter(function (id) { return set.indexOf(id) >= 0; }), unchecked: actives.filter(function (id) { return set.indexOf(id) < 0; }) };
+  }
+  if (tools.indexOf("tasks") >= 0) {
+    var items = roleItems_(r);
+    data.tasks = { items: items, done: (d.done || []).map(Number).filter(function (i, k, a) { return i >= 0 && i < items.length && a.indexOf(i) === k; }) };
+  }
+  if (tools.indexOf("device") >= 0) {
+    var n = Math.max(1, r.devices || 28);
+    data.device = { count: n, stored: (d.stored || []).map(Number).filter(function (i, k, a) { return i >= 1 && i <= n && a.indexOf(i) === k; }).sort(function (a, b) { return a - b; }) };
+  }
+  var t = curTerm_();
+  insert_("roleLogs", [{ id: id_(), roleId: r.id, sid: me.id, date: dayStr_(), kind: "save", data: JSON.stringify(data), at: now_(), termId: t ? t.id : "" }]);
+}
+
 /* =====================================================================
    학생 기능
    ===================================================================== */
@@ -860,65 +891,25 @@ var STU = {
   },
   roleData: function (me, d) {
     var r = roleGate_(me, d.roleId, d.rtok), today = dayStr_(), only = roleRoster_(r);
-    var roster = rows_("students").filter(function (s) { return s.active && (!only.length || r.tool === "device" || only.indexOf(s.id) >= 0); }).sort(function (a, b) { return a.num - b.num; })
+    var roster = rows_("students").filter(function (s) { return s.active && (!only.length || only.indexOf(s.id) >= 0); }).sort(function (a, b) { return a.num - b.num; })
       .map(function (s) { return { id: s.id, num: s.num, name: s.name, gender: s.gender || "" }; });
+    // 날마다 0시에 새로 시작 : 오늘 기록만
     var logs = rows_("roleLogs").filter(function (l) { return l.roleId === r.id && l.date === today; }).sort(function (a, b) { return b.at - a.at; });
-    var last = null;
-    var data = logs.filter(function (l) { return l.kind !== "done" && l.kind !== "sign"; });
-    last = data[0] ? JSON.parse(data[0].data || "{}") : null;
-    var done = logs.filter(function (l) { return l.kind === "done"; });
+    var data = logs.filter(function (l) { return ["save", "check", "tasks"].indexOf(l.kind) >= 0; });
     var st = {};
     rows_("students").forEach(function (s) { st[s.id] = s; });
-    var out = { role: roleView_(r), today: today, roster: roster, last: last, lastAt: data[0] ? data[0].at : null,
-                doneMe: done.some(function (l) { return l.sid === me.id; }),
-                doneBy: done.map(function (l) { var s = st[l.sid]; return s ? s.num + " " + s.name : ""; }).filter(String) };
-    var sg = logs.filter(function (l) { return l.kind === "sign"; })[0];
-    out.sign = sg ? { at: sg.at, by: st[sg.sid] ? st[sg.sid].num + " " + st[sg.sid].name : "" } : null;
-    if (r.tool === "device") {
-      out.devices = rows_("devices").filter(function (x) { return x.roleId === r.id; }).sort(function (a, b) { return a.no - b.no; }).map(clean_);
-      out.recent = rows_("roleLogs").filter(function (l) { return l.roleId === r.id && l.kind === "device"; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 15)
-        .map(function (l) { var x = JSON.parse(l.data || "{}"); x.at = l.at; return x; });
-    }
-    return out;
+    var nm = function (id) { var s = st[id]; return s ? s.num + " " + s.name : ""; };
+    var signs = logs.filter(function (l) { return l.kind === "sign"; });
+    var mine = signs.filter(function (l) { return l.sid === me.id; })[0];
+    return { role: roleView_(r), today: today, roster: roster, last: data[0] ? dayData_(data[0]) : null, lastAt: data[0] ? data[0].at : null,
+             sign: mine ? { at: mine.at, pts: (JSON.parse(mine.data || "{}").pts || 0) } : null,
+             signBy: signs.filter(function (l) { return l.sid !== me.id; }).map(function (l) { return nm(l.sid); }).filter(String) };
   },
+  // 오늘 관리 저장 (켜 둔 기능마다)
   roleSave: function (me, d) {
-    var r = roleGate_(me, d.roleId, d.rtok), date = /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? d.date : dayStr_(), data;
-    var only = roleRoster_(r);
-    var actives = rows_("students").filter(function (s) { return s.active && (!only.length || r.tool === "device" || only.indexOf(s.id) >= 0); }).map(function (s) { return s.id; });
-    if (r.tool === "check") {
-      var set = (d.checked || []).map(String);
-      data = { label: r.label || r.name, checked: actives.filter(function (id) { return set.indexOf(id) >= 0; }), unchecked: actives.filter(function (id) { return set.indexOf(id) < 0; }) };
-    } else if (r.tool === "tasks") {
-      var items = roleItems_(r), set2 = (d.checked || []).map(String);
-      data = { items: items, done: (d.done || []).map(Number).filter(function (i) { return i >= 0 && i < items.length; }),
-               label: r.label || "확인한 친구", checked: actives.filter(function (id) { return set2.indexOf(id) >= 0; }) };
-    } else if (d.no == null) {
-      data = null; // 기기 역할 : 완료만 누를 때
-    } else {
-      var no = int_(d.no, -1), holder = String(d.holder || "");
-      var dev = rows_("devices").filter(function (x) { return x.roleId === r.id && x.no === no; })[0];
-      if (!dev) throw UErr("BAD", "없는 기기 번호예요.");
-      if (holder && actives.indexOf(holder) < 0) throw UErr("BAD", "없는 친구예요.");
-      if (holder && rows_("devices").some(function (x) { return x.roleId === r.id && x.holder === holder && x.no !== no; })) throw UErr("BUSY", "이 친구는 이미 다른 기기를 빌려 갔어요.");
-      data = { no: no, from: dev.holder, to: holder, action: holder ? "out" : "in" };
-      dev.holder = holder; dev.at = now_(); save_("devices", dev);
-    }
-    var t = curTerm_(), tid = t ? t.id : "";
-    if (data) insert_("roleLogs", [{ id: id_(), roleId: r.id, sid: me.id, date: date, kind: r.tool, data: JSON.stringify(data), at: now_(), termId: tid }]);
-    var msg = data && r.tool === "device" ? (data.action === "out" ? data.no + "번 기기 대여 완료!" : data.no + "번 기기 반납 완료!") : "저장했어요!";
-    // 오늘 역할 완료하기 : 하루 한 번, 완료 포인트 자동 지급
-    if (d.complete) {
-      var today = dayStr_();
-      var already = rows_("roleLogs").some(function (l) { return l.kind === "done" && l.roleId === r.id && l.sid === me.id && l.date === today; });
-      if (already) msg = "오늘은 이미 완료했어요!";
-      else {
-        var pts = Math.max(0, r.dailyPt || 0);
-        insert_("roleLogs", [{ id: id_(), roleId: r.id, sid: me.id, date: today, kind: "done", data: JSON.stringify({ pts: pts }), at: now_(), termId: tid }]);
-        if (pts > 0) addPoints_(me.id, pts, "role", "역할 완료: " + r.name + " (" + today.slice(5).replace("-", "/") + ")", tid);
-        msg = "🎉 오늘 " + r.name + " 완료!" + (pts > 0 ? " +" + pts + "포인트" : "");
-      }
-    }
-    return { message: msg };
+    var r = roleGate_(me, d.roleId, d.rtok);
+    saveDay_(me, r, d);
+    return { message: "저장했어요!" };
   },
   // ✍️ 선생님께 검사받기 : 선생님이 학생 기기에서 선생님 비밀번호로 서명 (하루 한 번)
   roleSign: function (me, d) {
@@ -927,10 +918,13 @@ var STU = {
     var h = settings_().teacherPwHash;
     if (!h || h !== hash_(secret_() + "|teacher|" + String(d.pw || ""))) { fail_("tsign"); throw UErr("BAD_PW", "선생님 비밀번호가 맞지 않아요."); }
     clearFail_("tsign");
-    if (rows_("roleLogs").some(function (l) { return l.kind === "sign" && l.roleId === r.id && l.date === today; })) return { message: "오늘은 이미 검사받았어요 ✅" };
-    var t = curTerm_();
-    insert_("roleLogs", [{ id: id_(), roleId: r.id, sid: me.id, date: today, kind: "sign", data: JSON.stringify({ memo: str_(d.memo, 60) }), at: now_(), termId: t ? t.id : "" }]);
-    return { message: "✍️ 선생님 검사 완료! (" + r.name + ")" };
+    if (rows_("roleLogs").some(function (l) { return l.kind === "sign" && l.roleId === r.id && l.sid === me.id && l.date === today; })) return { message: "오늘은 이미 검사받았어요 ✅" };
+    if (d.save) saveDay_(me, r, d.save); // 지금 화면 그대로 저장하고
+    var t = curTerm_(), tid = t ? t.id : "", pts = Math.max(0, r.dailyPt || 0), now = now_();
+    insert_("roleLogs", [{ id: id_(), roleId: r.id, sid: me.id, date: today, kind: "sign", data: JSON.stringify({ pts: pts }), at: now, termId: tid },
+                         { id: id_(), roleId: r.id, sid: me.id, date: today, kind: "done", data: JSON.stringify({ pts: pts, signed: true }), at: now, termId: tid }]);
+    if (pts > 0) addPoints_(me.id, pts, "role", "역할 완료(선생님 검사): " + r.name + " (" + today.slice(5).replace("-", "/") + ")", tid);
+    return { message: "✍️ 선생님 검사 완료! " + r.name + (pts > 0 ? " +" + pts + "포인트" : "") };
   },
   // 우리 반 역할 : 지원 중이면 역할 정보 + 내 지원, 배정 끝이면 역할별 명단
   roleBoard: function (me) {
@@ -1338,15 +1332,17 @@ var TEA = {
   roleEdit: function (d) {
     var x = d.role || {}, name = str_(x.name, 12);
     need_(name, "역할 이름을 적어 주세요.");
-    var tool = ["check", "tasks", "device"].indexOf(x.tool) >= 0 ? x.tool : "check";
+    var tl = (Array.isArray(x.tools) ? x.tools : String(x.tool || "").split(",")).filter(function (t, k, a) { return ["check", "tasks", "device"].indexOf(t) >= 0 && a.indexOf(t) === k; });
+    need_(tl.length, "관리 기능을 하나 이상 골라 주세요.");
+    var tool = tl.join(","), has = function (t) { return tl.indexOf(t) >= 0; };
     var slots = Math.max(1, Math.min(10, int_(x.slots, 1)));
     var male = x.male === "" || x.male == null ? -1 : int_(x.male, -1), female = x.female === "" || x.female == null ? -1 : int_(x.female, -1);
     need_((male < 0 ? 0 : male) + (female < 0 ? 0 : female) <= slots, "남·여 인원의 합이 관리 인원보다 많아요.");
     var items = (Array.isArray(x.items) ? x.items : String(x.items || "").split("\n")).map(function (t) { return str_(t, 40); }).filter(String).slice(0, 20);
-    if (tool === "tasks") need_(items.length, "할 일을 한 줄에 하나씩 적어 주세요.");
+    if (has("tasks")) need_(items.length, "할 일을 한 줄에 하나씩 적어 주세요.");
     if (x.rule != null) x.rule = String(x.rule).replace(/\r/g, "");
-    var fields = { name: name, icon: str_(x.icon, 12) || "star", tool: tool, label: str_(x.label, 10) || (tool === "tasks" ? "확인한 친구" : name), items: JSON.stringify(items),
-                   devices: tool === "device" ? Math.max(1, Math.min(60, int_(x.devices, 28))) : 0, slots: slots, male: male, female: female,
+    var fields = { name: name, icon: str_(x.icon, 12) || "star", tool: tool, label: str_(x.label, 10) || name, items: JSON.stringify(items),
+                   devices: has("device") ? Math.max(1, Math.min(60, int_(x.devices, 28))) : 0, slots: slots, male: male, female: female,
                    desc: str_(x.desc, 60), active: x.active !== false };
     if (x.basePt != null) fields.basePt = Math.max(0, Math.min(999, int_(x.basePt, 0)));
     if (x.dailyPt != null) fields.dailyPt = Math.max(0, Math.min(99, int_(x.dailyPt, 0)));
@@ -1355,7 +1351,7 @@ var TEA = {
     if (x.roster != null) {
       var ok = rows_("students").map(function (s) { return s.id; });
       var ro = (Array.isArray(x.roster) ? x.roster : []).map(String).filter(function (id) { return ok.indexOf(id) >= 0; });
-      fields.roster = tool === "device" || !ro.length ? "" : JSON.stringify(ro);
+      fields.roster = !ro.length ? "" : JSON.stringify(ro);
     }
     var r = x.id ? role_(x.id) : null;
     if (r) { Object.assign(r, fields); save_("roles", r); }

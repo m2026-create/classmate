@@ -185,7 +185,7 @@
     setTimeout(() => t.remove(), 3400);
   };
   // 🔧 화면 파일과 앱스크립트가 짝이 맞는지 확인 (앱스크립트를 '새 버전'으로 배포 안 하면 새 기능이 안 돼요)
-  C.BUILD = "2026-12-03h";
+  C.BUILD = "2026-12-03i";
   C.oldServer = () => {
     if (C.demo || document.getElementById("oldSrv")) return;
     const d = document.createElement("div");

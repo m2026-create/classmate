@@ -483,7 +483,7 @@
     const lim = songLimit() * 60, tl = $("timeLeft"), big = $("timeBig");
     let dur = 0; try { dur = player.getDuration ? player.getDuration() || 0 : 0; } catch (e) {}
     const mmss = (x) => Math.floor(x / 60) + ":" + String(x % 60).padStart(2, "0");
-    const show = (txt, warn) => { [tl, big].forEach((x) => { if (x) { x.hidden = !txt; x.textContent = txt || ""; x.classList.toggle("warn", !!warn); } }); };
+    const show = (txt, warn) => { [tl].forEach((x) => { if (x) { x.hidden = !txt; x.textContent = txt || ""; x.classList.toggle("warn", !!warn); } }); };
     if (foreign || guard.errored) show("");
     else if (lim > 0 && (!dur || lim < dur - 1)) {
       if (guard.limitHit && t < lim - 2) { guard.limitHit = false; guard.ended = false; } // 처음부터 다시 들으면 다시 재기
