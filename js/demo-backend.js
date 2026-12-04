@@ -181,9 +181,13 @@ var T = {
   seatLive:  [["key","s"],["i","n"],["v","s"]],
   seatBk:    [["key","s"],["i","n"],["v","s"]],
   seatHist:  [["id","s"],["mode","s"],["title","s"],["rosterId","s"],["rosterName","s"],["layoutName","s"],["count","n"],["createdAt","s"],["updatedAt","s"],["body","s"]],
-  seatTickets: [["sid","s"],["n","n"],["at","n"]]
+  seatTickets: [["sid","s"],["n","n"],["at","n"]],
+  // 🛒 포인트 장터 : 품목(stock -1 = 수량 제한 없음) · 산 기록(status own 받을 것 / given 받음 / refunded 환불) · 품목 그림(잘라서 저장)
+  shopItems: [["id","s"],["name","s"],["desc","s"],["price","n"],["stock","n"],["active","b"],["order","n"],["imgV","n"],["createdAt","n"]],
+  shopBuys:  [["id","s"],["sid","s"],["itemId","s"],["name","s"],["qty","n"],["price","n"],["total","n"],["status","s"],["at","n"],["givenAt","n"]],
+  shopImg:   [["key","s"],["i","n"],["v","s"]]
 };
-var LOG_TABLES = ["ledger", "contribs", "music", "roleLogs", "notes"];
+var LOG_TABLES = ["ledger", "contribs", "music", "roleLogs", "notes", "shopBuys"];
 var CHUNK = 40000; // 시트 한 칸에 5만 자까지 들어가요
 var ROLE_MINUTES = 30; // 역할 관리 화면에 비밀번호로 들어간 뒤 유지되는 시간(분)
 var DATA_WARN = 20000, DATA_DANGER = 50000; // 기록 줄 수 기준
@@ -208,8 +212,8 @@ function doGet() {
    · 캐시는 6시간 지나거나 지워지면 시트에서 다시 읽어요. (시트를 손으로 고쳤다면 설정 → '시트에서 다시 읽기')
    · TV2 : { s: 스키마, k: 캐시 열쇠, n: 다음 번호, v: 전체 버전, t: { 표이름: [버전, 조각 수, 줄 수] } }
    --------------------------------------------------------------------- */
-var SCHEMA_V = "hub-2026-12-03h";
-var BUILD = "2026-12-03n"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
+var SCHEMA_V = "hub-2026-12-04a";
+var BUILD = "2026-12-04a"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
 var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false, _pend = {}, _next = {};
 function cache_() { return CacheService.getScriptCache(); }
 function tvLoad_(fresh) {
@@ -735,6 +739,10 @@ function setTickets_(sid, n) {
 function Utilities_fmt_(t) { var d = new Date(t + 9 * 3600000); return d.toISOString().slice(0, 16).replace("T", " "); }
 function seatKeyOk_(grid, key) { var m = /^(\d+)-(\d+)$/.exec(key || ""); return !!(m && grid[+m[1]] && grid[+m[1]].charAt(+m[2]) === "S"); }
 
+// 🛒 장터 품목 (학생에게 보내는 모양 · 그림은 따로)
+function shopView_(it) { return { id: it.id, name: it.name, desc: it.desc || "", price: it.price || 0, stock: it.stock == null ? -1 : it.stock, imgV: it.imgV || 0 }; }
+function imgOk_(d) { return typeof d === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(d) && d.length <= 200000; }
+
 function addPoints_(sid, amount, kind, reason, ref) {
   var row = { id: id_(), sid: sid, amount: amount, kind: kind, reason: reason || "", ref: ref || "", undone: false, at: now_() };
   if (_pb) _pb.push(row); else insert_("ledger", [row]);
@@ -805,7 +813,12 @@ function eventView_(e, sid) {
    로그인 전
    ===================================================================== */
 var PUB = {
-  ver: function () { return { v: tvLoad_().v, build: BUILD }; }, // 화면들이 '새 소식 있나?'만 가볍게 확인 (숫자 하나)
+  ver: function () { return { v: tvLoad_().v, build: BUILD }; },
+  // 장터 품목 그림 (학생 정보 아님) : ids → { id: dataURL }
+  shopImgs: function (d) {
+    var out = {}; (d.ids || []).slice(0, 60).forEach(function (id) { var b = blobGet_("shopImg", String(id)); if (b && b.d) out[id] = b.d; });
+    return { imgs: out };
+  }, // 화면들이 '새 소식 있나?'만 가볍게 확인 (숫자 하나)
   boot: function () {
     var st = settings_();
     return { className: st.className || "", hasTeacher: !!st.teacherPwHash, pointName: st.pointName || "포인트", build: BUILD };
@@ -872,7 +885,7 @@ function saveDay_(me, r, d) {
 /* =====================================================================
    학생 기능
    ===================================================================== */
-var STU_WRITE = { roleStamp: 1, roleSign: 1, updateProfile: 1, changePw: 1, contribute: 1, musicRequest: 1, roleSave: 1, roleApply: 1, notesRead: 1, seatPick: 1, seatUnpick: 1 };
+var STU_WRITE = { shopBuy: 1, roleStamp: 1, roleSign: 1, updateProfile: 1, changePw: 1, contribute: 1, musicRequest: 1, roleSave: 1, roleApply: 1, notesRead: 1, seatPick: 1, seatUnpick: 1 };
 var STU = {
   me: function (me) {
     var now = now_();
@@ -893,6 +906,8 @@ var STU = {
       settings: settingsPublic_(),
       balance: balance_(me.id),
       events: events,
+      shop: { items: rows_("shopItems").filter(function (x) { return x.active; }).sort(function (a, b) { return a.order - b.order || a.createdAt - b.createdAt; }).map(shopView_),
+              mine: rows_("shopBuys").filter(function (b) { return b.sid === me.id && b.status !== "refunded"; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 80).map(clean_) },
       music: rows_("music").filter(function (m) { return m.sid === me.id; }).map(function (m) { m = clean_(m); delete m.note; return m; }).sort(function (a, b) { return b.createdAt - a.createdAt; }).slice(0, 10),
       recent: rows_("ledger").filter(function (l) { return l.sid === me.id; }).map(clean_).sort(function (a, b) { return b.at - a.at; }).slice(0, 5)
     };
@@ -945,6 +960,21 @@ var STU = {
                          { id: id_(), roleId: r.id, sid: me.id, date: today, kind: "done", data: JSON.stringify({ pts: pts, signed: true }), at: now, termId: tid }]);
     if (pts > 0) addPoints_(me.id, pts, "role", "역할 완료(선생님 검사): " + r.name + " (" + today.slice(5).replace("-", "/") + ")", tid);
     return { message: "✍️ 선생님 검사 완료! " + r.name + (pts > 0 ? " +" + pts + "포인트" : "") };
+  },
+  // 🛒 장터에서 사기 : 수량만큼 (보유 갯수가 정해진 품목은 남은 만큼만)
+  shopBuy: function (me, d) {
+    var it = rows_("shopItems").filter(function (x) { return x.id === String(d.itemId || ""); })[0];
+    need_(it && it.active, "지금은 살 수 없는 물건이에요.");
+    var q = int_(d.qty, 0);
+    need_(q >= 1 && q <= 30, "수량은 1~30개 사이로 골라 주세요.");
+    if (it.stock >= 0 && it.stock < q) throw UErr("SOLD_OUT", it.stock ? "남은 수량이 " + it.stock + "개뿐이에요." : "다 팔렸어요 😢");
+    var total = (it.price || 0) * q;
+    if (total > 0 && balance_(me.id) < total) throw UErr("NOT_ENOUGH", "포인트가 부족해요. (" + total + " 필요)");
+    if (it.stock >= 0) { it.stock -= q; save_("shopItems", it); }
+    var id = id_();
+    if (total > 0) addPoints_(me.id, -total, "shop", "🛒 장터: " + it.name + " × " + q, id);
+    insert_("shopBuys", [{ id: id, sid: me.id, itemId: it.id, name: it.name, qty: q, price: it.price || 0, total: total, status: "own", at: now_(), givenAt: null }]);
+    return { message: "🛒 " + it.name + " " + q + "개를 샀어요! 선생님께 가서 말하고 받으세요.", total: total };
   },
   // 🏅 임무 완료! 포인트 받기 : 일을 할 때마다 선생님 비밀번호로 확인 → 그때마다 포인트 (하루 여러 번)
   roleStamp: function (me, d) {
@@ -1144,7 +1174,8 @@ var TEA = {
     var PARTS = {
       settings: ["settings"], students: ["students"], balances: ["ledger"], ledger: ["ledger"], events: ["events", "contribs"], contribs: ["contribs"],
       music: ["music"], roles: ["roles"], assigns: ["assigns"], roleLogs: ["roleLogs"], devices: ["devices"], terms: ["terms"], apps: ["apps"],
-      evals: ["evals"], phase: ["settings"], criteria: ["settings"], marks: ["marks"], seat: ["seatLive", "seatTickets"]
+      evals: ["evals"], phase: ["settings"], criteria: ["settings"], marks: ["marks"], seat: ["seatLive", "seatTickets"],
+      shopItems: ["shopItems"], shopBuys: ["shopBuys"]
     };
     var tabs = {}, tv = { k: tvLoad_().k, t: {} };
     Object.keys(PARTS).forEach(function (k) { PARTS[k].forEach(function (n) { tabs[n] = 1; }); });
@@ -1163,6 +1194,8 @@ var TEA = {
       roles: function () { return rows_("roles").map(roleView_); },
       assigns: function () { return rows_("assigns").map(clean_); },
       roleLogs: function () { return rows_("roleLogs").map(clean_); },
+      shopItems: function () { return rows_("shopItems").map(clean_).sort(function (a, b) { return a.order - b.order || a.createdAt - b.createdAt; }); },
+      shopBuys: function () { return rows_("shopBuys").map(clean_); },
       devices: function () { return rows_("devices").map(clean_); },
       terms: function () { return rows_("terms").map(clean_); },
       apps: function () { return rows_("apps").map(clean_); },
@@ -1508,6 +1541,46 @@ var TEA = {
     rewrite_("terms", rows_("terms").filter(function (x) { return x.id !== t.id; }));
     rewrite_("apps", rows_("apps").filter(function (x) { return x.termId !== t.id; }));
     setSetting_("rolePhase", "none");
+    return true;
+  },
+  // 🛒 포인트 장터 (선생님)
+  shopSave: function (d) {
+    var x = d.item || {}, name = str_(x.name, 30);
+    need_(name, "품목 이름을 적어 주세요.");
+    var it = x.id ? rows_("shopItems").filter(function (r) { return r.id === x.id; })[0] : null;
+    var f = { name: name, desc: str_(x.desc, 80), price: Math.max(0, Math.min(9999, int_(x.price, 0))),
+              stock: x.stock == null || x.stock === "" || int_(x.stock, -1) < 0 ? -1 : Math.min(9999, int_(x.stock, 0)), active: x.active !== false };
+    if (x.img != null && x.img !== "") need_(imgOk_(x.img), "그림이 너무 크거나 올바르지 않아요.");
+    if (!it) { it = Object.assign({ id: id_(), order: rows_("shopItems").length, imgV: 0, createdAt: now_() }, f); insert_("shopItems", [it]); }
+    else { Object.keys(f).forEach(function (k) { it[k] = f[k]; }); }
+    if (x.img === "") { blobDel_("shopImg", it.id); it.imgV = 0; }
+    else if (x.img) { blobPut_("shopImg", it.id, { d: x.img }); it.imgV = now_(); }
+    save_("shopItems", it);
+    return { id: it.id };
+  },
+  shopDelete: function (d) {
+    rewrite_("shopItems", rows_("shopItems").filter(function (r) { return r.id !== d.id; }));
+    blobDel_("shopImg", String(d.id));
+    return true;
+  },
+  shopOrder: function (d) {
+    (d.ids || []).forEach(function (id, i) { var it = rows_("shopItems").filter(function (r) { return r.id === id; })[0]; if (it) { it.order = i; save_("shopItems", it); } });
+    return true;
+  },
+  // 건네줬어요 (여러 개 한꺼번에) · 되돌리기
+  shopGive: function (d) {
+    var n = 0, on = d.undo ? "own" : "given";
+    (d.ids || []).forEach(function (id) { var b = rows_("shopBuys").filter(function (r) { return r.id === id; })[0]; if (b && b.status !== "refunded" && b.status !== on) { b.status = on; b.givenAt = d.undo ? null : now_(); save_("shopBuys", b); n++; } });
+    return { count: n };
+  },
+  // 환불 : 포인트 돌려주고 수량도 되돌려요
+  shopRefund: function (d) {
+    var b = rows_("shopBuys").filter(function (r) { return r.id === d.id; })[0];
+    need_(b && b.status !== "refunded", "이미 환불했거나 없는 기록이에요.");
+    b.status = "refunded"; save_("shopBuys", b);
+    if (b.total > 0) addPoints_(b.sid, b.total, "shop", "🛒 장터 환불: " + b.name + " × " + b.qty, b.id);
+    var it = rows_("shopItems").filter(function (r) { return r.id === b.itemId; })[0];
+    if (it && it.stock >= 0) { it.stock += b.qty; save_("shopItems", it); }
     return true;
   },
   // 🎤 발표 관리 : 뽑기·자발 발표 기록은 한 덩어리로 저장 (학생 이름은 시트 명단에서)
