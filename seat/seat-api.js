@@ -238,5 +238,7 @@
     pickGet: () => T("seatPickGet"),
     pickUpdate: (fixed) => T("seatPickUpdate", { fixed }),
     pickClose: () => T("seatPickClose"),
+    rerollList: () => T("rerollList"),
+    rerollUse: (d) => T("rerollUse", d),
   };
 })();

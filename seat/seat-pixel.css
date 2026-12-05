@@ -154,3 +154,15 @@ body .mini-grid i.on.girl, .mini-legend .lg.girl { background: #ff9fc4 !importan
 .mini-legend .lg { display: inline-block; width: 14px; height: 10px; border: 1px solid #8a6a45; }
 .mini-legend .lg.on { background: var(--yellow, #ffd84d); }
 .mini-legend .lg.fix { background: var(--orange, #ff9f43); }
+/* 🔄 자리 다시 뽑기 */
+.rr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 10px; }
+.rr-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 8px 12px; background: #fff8e1; border: 3px solid #d9a441; box-shadow: 3px 3px 0 #b8862b; cursor: pointer; font: inherit; }
+.rr-card img { width: 96px; height: 96px; }
+.rr-card .rr-num { font-size: 14px; color: #8a6420; }
+.rr-card .rr-name { font-size: 20px; font-weight: 700; }
+.rr-card .rr-cnt { font-size: 16px; background: #ffd65a; padding: 2px 10px; border: 2px solid #b8862b; }
+.rr-card:hover { transform: translateY(-2px); }
+.rr-card.on { background: #ffe680; border-color: #e0522b; box-shadow: 0 0 0 4px #ff9a3c, 3px 3px 0 #b8862b; }
+.rr-card.on .rr-name::after { content: " ✔"; color: #e0522b; }
+.rr-empty, .rr-ask { text-align: center; }
+.rr-empty img, .rr-ask img { width: 160px; height: 160px; display: block; margin: 0 auto 8px; }

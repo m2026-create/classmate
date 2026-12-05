@@ -1432,6 +1432,65 @@
       toast(`📢 학생 화면에 게시했어요. (${r.count}명) 학생들은 [자리 배치 보기]에서 자기 자리를 확인해요.`);
     } catch (e) { toast('게시하지 못했어요: ' + e.message); }
   }
+  // ---------- 🔄 자리 다시 뽑기 (포인트 장터 '자리 다시 뽑기권'과 연동) ----------
+  //  · 뽑기권을 가진 학생(1장 이상)만 보여요 · 학생을 고르고 [다시 뽑기] → 확인 → 1장 차감·기록 → 다시 뽑기
+  //  · 아무도 안 고르고 [다시 뽑기] → "그냥 자리를 다시 뽑을까요?"
+  const RR_IMG = 'img/reroll-ticket.jpg';
+  async function rerollOpen() {
+    const s = P.session, b = ui.board;
+    if (!s || !P.rec || (b && b.revealing)) return;
+    const hubOk = s.rosterId === HUB_ID;
+    let list = [], err = '';
+    if (hubOk) {
+      try {
+        const r = await api.rerollList();
+        const inSession = new Set(s.students.map((x) => x.id));
+        list = (r.list || []).filter((x) => x.n > 0 && inSession.has(x.sid));
+        if (!r.hasItem) err = '포인트 장터에 아직 <b>자리 다시 뽑기권</b>이 없어요. (선생님 화면 → 포인트 장터 → 🎟 자리 다시 뽑기권 만들기)';
+      } catch (e) { err = '뽑기권 목록을 불러오지 못했어요: ' + esc(e.message); }
+    } else err = "자리 다시 뽑기권은 <b>'우리 반 (학급 허브)'</b> 명단으로 배치할 때 쓸 수 있어요.";
+    let pick = null;
+    const cards = list.length
+      ? '<div class="rr-grid">' + list.map((x) => `<button type="button" class="rr-card" data-sid="${esc(x.sid)}"><img alt="" src="${RR_IMG}"><span class="rr-num">${esc(String(x.num))}번</span><span class="rr-name">${esc(x.name || '')}</span><span class="rr-cnt">🎟 × ${x.n}</span></button>`).join('') + '</div>'
+      : `<div class="rr-empty"><img alt="" src="${RR_IMG}"><p>${err || '자리 다시 뽑기권을 가진 학생이 없어요.'}</p></div>`;
+    modal({
+      title: '🔄 자리 다시 뽑기', wide: true,
+      body: (list.length ? '<p class="muted">뽑기권을 쓸 학생을 누른 뒤 [🎲 다시 뽑기]를 누르세요. 학생을 고르지 않으면 그냥 다시 뽑아요.</p>' : '') + cards,
+      buttons: [
+        { label: '닫기' },
+        { label: '🎲 다시 뽑기', cls: 'primary', fn: (close) => {
+          const x = pick && list.find((y) => y.sid === pick);
+          close();
+          if (x) {
+            modal({
+              title: '🎟 자리 다시 뽑기권 사용',
+              body: `<div class="rr-ask"><img alt="" src="${RR_IMG}"><p><b>${esc(String(x.num))}번 ${esc(x.name || '')}</b> 학생의<br>자리 다시 뽑기권을 사용할까요?</p><p class="muted">가진 뽑기권 ${x.n}장 → ${x.n - 1}장</p></div>`,
+              buttons: [{ label: '아니요' }, { label: '예, 사용할게요', cls: 'primary', fn: () => { rerollUse(x); } }]
+            });
+          } else {
+            modal({ title: '🎲 자리 다시 뽑기', body: '<p>그냥 자리를 다시 뽑을까요?</p>', buttons: [{ label: '아니요' }, { label: '예, 다시 뽑기', cls: 'primary', fn: () => { popupStart(); } }] });
+          }
+          return false;
+        } }
+      ],
+      onMount: (root) => {
+        root.querySelectorAll('.rr-card').forEach((c) => (c.onclick = () => {
+          pick = pick === c.dataset.sid ? null : c.dataset.sid;
+          root.querySelectorAll('.rr-card').forEach((y) => y.classList.toggle('on', y.dataset.sid === pick));
+        }));
+      }
+    });
+  }
+  let rrBusy = false;
+  async function rerollUse(x) {
+    if (rrBusy) return; rrBusy = true;
+    try {
+      const r = await api.rerollUse({ sid: x.sid, title: P.session ? P.session.title : '' }); // 먼저 1장 차감·기록 (실패하면 다시 뽑지 않아요)
+      toast(`🎟 ${x.num}번 ${x.name || ''}의 뽑기권 1장을 썼어요. (남은 ${r.left}장) 자리를 다시 뽑아요!`);
+      await popupStart();
+    } catch (e) { toast('뽑기권을 쓰지 못했어요: ' + e.message); }
+    finally { rrBusy = false; }
+  }
   async function popupStart() {
     const s = P.session, b = ui.board;
     if (!s || (b && b.revealing)) return;
@@ -1618,7 +1677,7 @@
         <button class="tb-btn ${P.fixMode ? 'on' : ''}" data-act="pFixMode">📍 ${P.fixMode ? '고정 설정 끝내기' : `자리 고정 (${fixedN})`}</button>
         <button class="tb-btn" data-act="pPairs">💞 짝꿍 (${P.pairs.length})</button>
         ${editBtn}${colBtn}
-        <button class="tb-btn yellow" data-act="pStart">🔀 다시 배치</button>
+        <button class="tb-btn yellow" data-act="pReroll">🔄 자리 다시 뽑기</button>
         <button class="tb-btn" data-act="bReport">🔍 점검</button>
         ${pubBtn}
         <button class="tb-btn" data-act="bPng" title="이미지로 저장">🖼</button>
@@ -2118,6 +2177,7 @@
 
     // 자리 배치 창 (팝업)
     pStart() { popupStart(); },
+    pReroll() { rerollOpen(); },
     pPairs() { openPairsModal(); },
     pFixMode() { P.fixMode = !P.fixMode; P.sel = null; P.editMode = false; P.colMode = false; P.blockMode = false; renderBoard(); },
     pFixClear() { P.fixed = {}; P.pickKeys = {}; ui.board.rec = readyRec(); renderBoard(); syncFixed(); pickPush(); },
