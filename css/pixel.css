@@ -380,3 +380,7 @@ body.has-ban .stage { max-width: 920px; }
 .crop-wrap{position:relative;width:280px;height:280px;box-shadow:0 0 0 3px #3b2416;background:repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/20px 20px}
 .crop-cv{display:block;width:280px;height:280px;cursor:grab;touch-action:none}.crop-cv:active{cursor:grabbing}
 .crop-hint{position:absolute;left:0;right:0;bottom:-24px;font-size:12px;color:#6b4b2a;text-align:center}
+/* 🎟 자리 다시 뽑기권 가진 학생 */
+.rr-hold { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.rr-chip { display: flex; align-items: center; gap: 8px; background: #fff8e1; border: 3px solid #e0a83a; padding: 6px 10px 6px 6px; }
+.rr-chip img { width: 44px; height: 44px; image-rendering: auto; }

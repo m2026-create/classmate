@@ -20,6 +20,24 @@
   }
   const pic = (it, cls) => '<div class="shop-pic ' + (cls || "") + '" data-pic="' + esc(it.id) + '">' + (it.imgV && IMG[it.id] && IMG[it.id].v === it.imgV ? '<img alt="" src="' + IMG[it.id].d + '">' : it.imgV ? '<span class="shop-wait">⏳</span>' : '<span class="shop-noimg">🎁</span>') + "</div>";
   const fillPics = (root) => C.$$("[data-pic]", root).forEach((b) => { const x = IMG[b.dataset.pic]; if (x && !b.querySelector("img")) b.innerHTML = '<img alt="" src="' + x.d + '">'; });
+  // 🎟 자리 다시 뽑기권 (자리 바꾸기와 연동되는 품목)
+  const RR_IMG = "img/reroll-ticket.jpg";
+  const isRR = (it) => it && it.kind === "reroll";
+  const left = (b) => Math.max(0, (b.qty || 0) - (b.used || 0));
+  async function makeReroll(ctx) {
+    try {
+      C.toast("🎟 자리 다시 뽑기권 만드는 중…");
+      const blob = await (await fetch(RR_IMG, { cache: "no-store" })).blob();
+      const img = await readFile(blob);
+      const item = { name: "자리 다시 뽑기권", desc: "자리 배치 결과가 나오면 선생님께 말하고 자리를 다시 뽑아요", price: 30, stock: -1, active: true, kind: "reroll", img };
+      const r = await C.T("shopSave", { item });
+      await ctx.refresh(true);
+      const saved = (ctx.D.shopItems || []).find((x) => x.id === r.id);
+      if (saved) { IMG[r.id] = { v: saved.imgV, d: img }; saveImg(); }
+      C.toast("🎟 자리 다시 뽑기권을 만들었어요! 가격은 [✏️ 수정]에서 바꿀 수 있어요.", "ok");
+      ctx.render ? ctx.render() : location.reload();
+    } catch (x) { C.err(x); }
+  }
   const stockTxt = (it) => (it.stock < 0 ? "넉넉해요" : it.stock ? "남은 " + it.stock + "개" : "다 팔렸어요");
 
   // ---------- 그림 자르기 편집기 (정사각형 · 장터 카드에 보이는 모양 그대로) ----------
@@ -64,14 +82,16 @@
   let tab = "items", pickedBuys = new Set();
   async function teacher(el, ctx) {
     const D = ctx.D, pt = esc(ctx.pt()), items = D.shopItems || [], buys = (D.shopBuys || []).slice().sort((a, b) => b.at - a.at);
-    const own = buys.filter((b) => b.status === "own");
-    const TABS = [["items", "📦 품목"], ["give", "🎁 받으러 올 친구" + (own.length ? " (" + own.length + ")" : "")], ["log", "📜 판매 기록"]];
+    const rrIds = {}; items.forEach((it) => { if (isRR(it)) rrIds[it.id] = 1; });
+    const own = buys.filter((b) => b.status === "own" && !rrIds[b.itemId]); // 뽑기권은 건네주는 물건이 아니라 자리 뽑기 때 써요
+    const rrOwn = buys.filter((b) => b.status === "own" && rrIds[b.itemId] && left(b) > 0);
+    const TABS = [["items", "📦 품목"], ["give", "🎁 받으러 올 친구" + (own.length ? " (" + own.length + ")" : "")], ["log", "📜 판매 기록"], ["rr", "🎟 다시 뽑기권"]];
     let body = "";
     if (tab === "items") {
-      body = '<div class="row mb"><button class="pbtn green md" id="shAdd">➕ 새 품목</button><span class="small">그림은 정사각형으로 잘라서 넣어요. 보유 갯수를 정하지 않으면 수량 제한 없이 팔아요.</span></div>' +
+      body = '<div class="row mb"><button class="pbtn green md" id="shAdd">➕ 새 품목</button>' + (Object.keys(rrIds).length ? "" : '<button class="pbtn yellow md" id="shRR">🎟 자리 다시 뽑기권 만들기</button>') + '<span class="small">그림은 정사각형으로 잘라서 넣어요. 보유 갯수를 정하지 않으면 수량 제한 없이 팔아요.</span></div>' +
         (items.length ? '<div class="shop-grid">' + items.map((it) => '<div class="shop-card' + (it.active ? "" : " off") + '" data-id="' + esc(it.id) + '">' + pic(it) +
           '<div class="shop-name">' + esc(it.name) + "</div>" + (it.desc ? '<div class="small">' + esc(it.desc) + "</div>" : "") +
-          '<div class="row mt"><span class="shop-price">🪙 ' + C.num(it.price) + " " + pt + '</span><span class="tag ' + (it.stock === 0 ? "bad" : "") + '">' + stockTxt(it) + "</span>" + (it.active ? "" : '<span class="tag gray">숨김</span>') + "</div>" +
+          '<div class="row mt"><span class="shop-price">🪙 ' + C.num(it.price) + " " + pt + '</span><span class="tag ' + (it.stock === 0 ? "bad" : "") + '">' + stockTxt(it) + "</span>" + (it.active ? "" : '<span class="tag gray">숨김</span>') + "</div>" + (isRR(it) ? '<div class="mt"><span class="tag ok">🔄 자리 바꾸기와 연동</span></div>' : "") +
           '<div class="row mt"><button class="pbtn sm white" data-ed="' + esc(it.id) + '">✏️ 수정</button><button class="pbtn sm white" data-hide="' + esc(it.id) + '">' + (it.active ? "🙈 숨기기" : "👀 보이기") + '</button><button class="pbtn sm white" data-del="' + esc(it.id) + '">🗑</button></div></div>').join("") + "</div>"
           : '<div class="empty">아직 품목이 없어요. [➕ 새 품목]으로 만들어 보세요!</div>');
     } else if (tab === "give") {
@@ -81,11 +101,20 @@
         sids.map((sid) => '<div class="pcard paper mb"><h3 style="margin:0 0 6px">' + esc(ctx.sName(sid)) + ' <span class="small">' + by[sid].reduce((a, b) => a + b.qty, 0) + "개</span></h3>" +
           by[sid].map((b) => '<label class="shop-row"><input type="checkbox" class="gv" value="' + esc(b.id) + '"' + (pickedBuys.has(b.id) ? " checked" : "") + '> <b>' + esc(b.name) + "</b> × " + b.qty + ' <span class="small">' + C.fmt(b.at) + " · " + C.num(b.total) + " " + pt + '</span><span class="grow"></span><button type="button" class="pbtn sm white" data-give="' + esc(b.id) + '">건네줬어요</button><button type="button" class="pbtn sm white" data-ref="' + esc(b.id) + '">환불</button></label>').join("") + "</div>").join("")
         : '<div class="empty">받으러 올 친구가 없어요 🎉</div>';
+    } else if (tab === "rr") {
+      const by = {}; rrOwn.forEach((b) => { by[b.sid] = (by[b.sid] || 0) + left(b); });
+      const sids = Object.keys(by).filter((k) => by[k] > 0).sort((a, b) => ((ctx.stu(a) || {}).num || 0) - ((ctx.stu(b) || {}).num || 0));
+      const log = D.rerollLog || [];
+      body = (Object.keys(rrIds).length ? "" : '<div class="pcard lemon mb row"><span class="grow">아직 장터에 자리 다시 뽑기권이 없어요.</span><button class="pbtn yellow sm" id="shRR">🎟 만들기</button></div>') +
+        '<p class="small">자리 바꾸기 → [🎲 결과 보기] 뒤에 나오는 <b>🔄 자리 다시 뽑기</b>에서 학생을 골라 쓰면 1장씩 줄어들고 아래에 기록돼요.</p>' +
+        '<div class="sec-title">🎟 가진 학생</div>' + (sids.length ? '<div class="rr-hold">' + sids.map((sid) => '<div class="rr-chip"><img alt="" src="' + RR_IMG + '"><b>' + esc(ctx.sName(sid)) + '</b><span class="tag">× ' + by[sid] + "</span></div>").join("") + "</div>" : '<div class="empty">뽑기권을 가진 학생이 없어요.</div>') +
+        '<div class="sec-title">📜 사용 기록</div>' + (log.length ? '<div class="scroll"><table class="ptable"><thead><tr><th>날짜</th><th>학생</th><th>자리표</th><th class="num">남은 장수</th></tr></thead><tbody>' +
+          log.map((l) => "<tr><td>" + C.fmt(l.at) + "</td><td>" + esc(ctx.sName(l.sid)) + "</td><td>" + esc(l.title || "") + '</td><td class="num">' + l.left + "</td></tr>").join("") + "</tbody></table></div>" : '<div class="empty">아직 쓴 기록이 없어요.</div>');
     } else {
-      const ST = { own: '<span class="tag warn">받을 것</span>', given: '<span class="tag ok">받음</span>', refunded: '<span class="tag gray">환불</span>' };
+      const ST = { own: '<span class="tag warn">받을 것</span>', given: '<span class="tag ok">받음</span>', refunded: '<span class="tag gray">환불</span>', used: '<span class="tag gray">다 씀</span>' };
       body = buys.length ? '<div class="scroll"><table class="ptable"><thead><tr><th>날짜</th><th>학생</th><th>품목</th><th class="num">수량</th><th class="num">' + pt + "</th><th>상태</th><th></th></tr></thead><tbody>" +
-        buys.slice(0, 300).map((b) => "<tr><td>" + C.fmt(b.at) + "</td><td>" + esc(ctx.sName(b.sid)) + "</td><td>" + esc(b.name) + '</td><td class="num">' + b.qty + '</td><td class="num">' + C.num(b.total) + "</td><td>" + ST[b.status] + "</td><td>" +
-          (b.status === "given" ? '<button class="pbtn sm white" data-ungive="' + esc(b.id) + '">되돌리기</button>' : b.status === "own" ? '<button class="pbtn sm white" data-ref="' + esc(b.id) + '">환불</button>' : "") + "</td></tr>").join("") + "</tbody></table></div>"
+        buys.slice(0, 300).map((b) => "<tr><td>" + C.fmt(b.at) + "</td><td>" + esc(ctx.sName(b.sid)) + "</td><td>" + esc(b.name) + '</td><td class="num">' + b.qty + (b.used ? ' <span class="small">(씀 ' + b.used + ")</span>" : "") + '</td><td class="num">' + C.num(b.total) + "</td><td>" + (rrIds[b.itemId] && b.status === "own" ? '<span class="tag">🎟 남은 ' + left(b) + "장</span>" : ST[b.status] || "") + "</td><td>" +
+          (b.status === "given" && !rrIds[b.itemId] ? '<button class="pbtn sm white" data-ungive="' + esc(b.id) + '">되돌리기</button>' : b.status === "own" && !b.used ? '<button class="pbtn sm white" data-ref="' + esc(b.id) + '">환불</button>' : "") + "</td></tr>").join("") + "</tbody></table></div>"
         : '<div class="empty">아직 판매 기록이 없어요.</div>';
     }
     el.innerHTML = '<div class="pz-tabs">' + TABS.map(([k, l]) => '<button class="pbtn ' + (tab === k ? "" : "white") + ' md" data-tab="' + k + '">' + l + "</button>").join("") + "</div>" + body;
@@ -97,6 +126,7 @@
       const b = e.target.closest("button"); if (!b) return;
       if (b.dataset.tab) { tab = b.dataset.tab; pickedBuys.clear(); return teacher(el, ctx); }
       if (b.id === "shAdd") return edit(ctx, null);
+      if (b.id === "shRR") return makeReroll(ctx);
       if (b.dataset.ed) return edit(ctx, items.find((x) => x.id === b.dataset.ed));
       if (b.dataset.hide) { const it = items.find((x) => x.id === b.dataset.hide); return ctx.fast("shopSave", { item: Object.assign({}, it, { active: !it.active, img: null }) }, (D2) => { const x = D2.shopItems.find((y) => y.id === it.id); if (x) x.active = !it.active; }, it.active ? "학생 화면에서 숨겼어요" : "다시 보여요"); }
       if (b.dataset.del) { const it = items.find((x) => x.id === b.dataset.del); if (await C.confirm("'" + it.name + "' 품목을 지울까요? (이미 산 기록은 남아요)", "지우기", true)) ctx.fast("shopDelete", { id: it.id }, (D2) => { D2.shopItems = D2.shopItems.filter((y) => y.id !== it.id); }, "지웠어요"); return; }
@@ -156,10 +186,10 @@
   // ======================= 학생 =======================
   async function student(el, ctx) {
     const me = ctx.me, pt = esc(ctx.pt()), sh = me.shop || { items: [], mine: [] }, items = sh.items;
-    const own = sh.mine.filter((b) => b.status === "own"), got = sh.mine.filter((b) => b.status === "given");
-    const sum = {}; own.forEach((b) => { (sum[b.itemId] = sum[b.itemId] || { name: b.name, qty: 0, itemId: b.itemId }).qty += b.qty; });
+    const own = sh.mine.filter((b) => b.status === "own" && left(b) > 0), got = sh.mine.filter((b) => b.status === "given" || b.status === "used" || (b.used > 0));
+    const sum = {}; own.forEach((b) => { (sum[b.itemId] = sum[b.itemId] || { name: b.name, qty: 0, itemId: b.itemId }).qty += left(b); });
     el.innerHTML =
-      '<div class="pcard lemon row mb"><span class="grow">🪙 내 ' + pt + " <b>" + C.num(me.balance) + "</b></span><a class=\"pbtn sm white\" href=\"#shop\" id=\"toBag\">🎒 내 보유 물품 " + own.reduce((a, b) => a + b.qty, 0) + "개</a></div>" +
+      '<div class="pcard lemon row mb"><span class="grow">🪙 내 ' + pt + " <b>" + C.num(me.balance) + "</b></span><a class=\"pbtn sm white\" href=\"#shop\" id=\"toBag\">🎒 내 보유 물품 " + own.reduce((a, b) => a + left(b), 0) + "개</a></div>" +
       (items.length ? '<div class="shop-grid">' + items.map((it) => {
         const out = it.stock === 0, max = Math.max(1, Math.min(30, it.stock < 0 ? 30 : it.stock));
         return '<div class="shop-card" data-id="' + esc(it.id) + '">' + pic(it) + '<div class="shop-name">' + esc(it.name) + "</div>" + (it.desc ? '<div class="small">' + esc(it.desc) + "</div>" : "") +
@@ -169,9 +199,9 @@
       }).join("") + "</div>" : '<div class="empty">아직 장터에 물건이 없어요. 곧 열릴 거예요!</div>') +
       '<div class="sec-title" id="bag">🎒 내 보유 물품</div><div class="pcard paper">' +
       '<div class="pcard sky mb center"><b>🙋 받으려면 선생님께 가서 말하고 받으세요.</b></div>' +
-      (Object.keys(sum).length ? '<div class="shop-bag">' + Object.values(sum).map((x) => { const it = items.find((y) => y.id === x.itemId) || { id: x.itemId, imgV: 0 }; return '<div class="shop-bag-it">' + pic(it, "sm") + "<div><b>" + esc(x.name) + '</b><div class="shop-cnt">× ' + x.qty + "</div></div></div>"; }).join("") + "</div>"
+      (Object.keys(sum).length ? '<div class="shop-bag">' + Object.values(sum).map((x) => { const it = items.find((y) => y.id === x.itemId) || { id: x.itemId, imgV: 0 }; return '<div class="shop-bag-it">' + pic(it, "sm") + "<div><b>" + esc(x.name) + '</b><div class="shop-cnt">× ' + x.qty + "</div>" + (isRR(it) ? '<div class="small">자리 배치 결과가 나오면 선생님께 말하고 써요</div>' : "") + "</div></div>"; }).join("") + "</div>"
         : '<div class="empty">아직 받을 물건이 없어요.</div>') +
-      (got.length ? '<details class="mt"><summary>✅ 받은 물건 (' + got.length + ")</summary>" + got.map((b) => '<div class="small">' + C.fmt(b.givenAt || b.at) + " · " + esc(b.name) + " × " + b.qty + "</div>").join("") + "</details>" : "") + "</div>";
+      (got.length ? '<details class="mt"><summary>✅ 받은 물건' + (got.some((b) => b.used > 0) ? " · 쓴 뽑기권" : "") + " (" + got.length + ")</summary>" + got.map((b) => '<div class="small">' + C.fmt(b.givenAt || b.at) + " · " + esc(b.name) + (b.used ? " · " + b.used + "장 씀" + (left(b) ? " (남은 " + left(b) + "장)" : "") : " × " + b.qty) + "</div>").join("") + "</details>" : "") + "</div>";
     if (C.$("#toBag")) C.$("#toBag").onclick = (e) => { e.preventDefault(); C.$("#bag").scrollIntoView({ behavior: "smooth" }); };
     const upd = (card) => {
       const it = items.find((x) => x.id === card.dataset.id), inp = card.querySelector(".qn"), bt = card.querySelector(".shop-buy"); if (!inp) return;
@@ -188,7 +218,12 @@
       const bb = e.target.closest("[data-buy]"); if (!bb) return;
       const c = bb.closest(".shop-card"), it = items.find((x) => x.id === bb.dataset.buy), q = Math.max(1, Math.min(+c.querySelector(".qn").max, parseInt(c.querySelector(".qn").value, 10) || 1));
       if (!(await C.confirm("'" + it.name + "' " + q + "개를 " + C.num(q * it.price) + " " + ctx.pt() + "로 살까요?", "사기"))) return;
-      ctx.act(bb, "shopBuy", { itemId: it.id, qty: q }, (r) => C.toast(r.message, "ok"));
+      if (!ctx.fast) return ctx.act(bb, "shopBuy", { itemId: it.id, qty: q }, (r) => C.toast(r.message, "ok"));
+      ctx.fast("shopBuy", { itemId: it.id, qty: q }, (M) => {
+        M.balance -= q * it.price;
+        const x = M.shop.items.find((y) => y.id === it.id); if (x && x.stock >= 0) x.stock -= q;
+        M.shop.mine = [{ id: "tmp" + Date.now(), itemId: it.id, name: it.name, qty: q, total: q * it.price, status: "own", at: Date.now() }].concat(M.shop.mine || []);
+      }, isRR(it) ? "🎟 " + it.name + " " + q + "장! 자리 배치 결과가 나오면 선생님께 말하고 써요." : "🛒 " + it.name + " " + q + "개! 선생님께 가서 말하고 받으세요.");
     };
     if (await loadImgs(items.concat(own.map((b) => items.find((y) => y.id === b.itemId)).filter(Boolean)))) fillPics(el);
   }

@@ -62,7 +62,8 @@
     }
     return {
       getName: () => name,
-      getMaxRows: () => 1000,
+      getMaxRows() { return get().maxRows || 1000; },
+      insertRowsAfter(after, n) { mutate((sh) => { sh.maxRows = (sh.maxRows || 1000) + n; }); return this; },
       getLastRow() {
         const rows = get().rows;
         for (let i = rows.length - 1; i >= 0; i--) if (rows[i] && rows[i].some((v) => v !== "" && v !== null && v !== undefined)) return i + 1;
@@ -183,11 +184,13 @@ var T = {
   seatHist:  [["id","s"],["mode","s"],["title","s"],["rosterId","s"],["rosterName","s"],["layoutName","s"],["count","n"],["createdAt","s"],["updatedAt","s"],["body","s"]],
   seatTickets: [["sid","s"],["n","n"],["at","n"]],
   // 🛒 포인트 장터 : 품목(stock -1 = 수량 제한 없음) · 산 기록(status own 받을 것 / given 받음 / refunded 환불) · 품목 그림(잘라서 저장)
-  shopItems: [["id","s"],["name","s"],["desc","s"],["price","n"],["stock","n"],["active","b"],["order","n"],["imgV","n"],["createdAt","n"]],
-  shopBuys:  [["id","s"],["sid","s"],["itemId","s"],["name","s"],["qty","n"],["price","n"],["total","n"],["status","s"],["at","n"],["givenAt","n"]],
+  shopItems: [["id","s"],["name","s"],["desc","s"],["price","n"],["stock","n"],["active","b"],["order","n"],["imgV","n"],["createdAt","n"],["kind","s"]],
+  shopBuys:  [["id","s"],["sid","s"],["itemId","s"],["name","s"],["qty","n"],["price","n"],["total","n"],["status","s"],["at","n"],["givenAt","n"],["used","n"]],
+  // 🎟 자리 다시 뽑기권을 쓴 기록 (누가 · 몇 장 남았는지 · 어느 자리표에서)
+  rerollLog: [["id","s"],["sid","s"],["buyId","s"],["left","n"],["title","s"],["at","n"]],
   shopImg:   [["key","s"],["i","n"],["v","s"]]
 };
-var LOG_TABLES = ["ledger", "contribs", "music", "roleLogs", "notes", "shopBuys"];
+var LOG_TABLES = ["ledger", "contribs", "music", "roleLogs", "notes", "shopBuys", "rerollLog"];
 var CHUNK = 40000; // 시트 한 칸에 5만 자까지 들어가요
 var ROLE_MINUTES = 30; // 역할 관리 화면에 비밀번호로 들어간 뒤 유지되는 시간(분)
 var DATA_WARN = 20000, DATA_DANGER = 50000; // 기록 줄 수 기준
@@ -212,8 +215,8 @@ function doGet() {
    · 캐시는 6시간 지나거나 지워지면 시트에서 다시 읽어요. (시트를 손으로 고쳤다면 설정 → '시트에서 다시 읽기')
    · TV2 : { s: 스키마, k: 캐시 열쇠, n: 다음 번호, v: 전체 버전, t: { 표이름: [버전, 조각 수, 줄 수] } }
    --------------------------------------------------------------------- */
-var SCHEMA_V = "hub-2026-12-04a";
-var BUILD = "2026-12-04a"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
+var SCHEMA_V = "hub-2026-12-05a";
+var BUILD = "2026-12-05a"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
 var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false, _pend = {}, _next = {};
 function cache_() { return CacheService.getScriptCache(); }
 function tvLoad_(fresh) {
@@ -356,11 +359,12 @@ function pend_(name, o) { (_pend[name] = _pend[name] || {})[o._row] = o; }
 function flush_() {
   Object.keys(_pend).forEach(function (name) {
     var rows = _pend[name], keys = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; }), sh = sh_(name), w = T[name].length;
+    // ⚡ 시트 줄은 '일반 텍스트'로 미리 넉넉히 만들어 둬요 → 쓸 때마다 서식을 바꾸지 않아서 빨라요
+    var max = sh.getMaxRows(), need = keys[keys.length - 1];
+    if (need > max) { var add = need - max + 1000; sh.insertRowsAfter(max, add); sh.getRange(max + 1, 1, add, w).setNumberFormat("@"); }
     for (var i = 0; i < keys.length;) {
       var j = i; while (j + 1 < keys.length && keys[j + 1] === keys[j] + 1) j++;
-      var rng = sh.getRange(keys[i], 1, j - i + 1, w);
-      rng.setNumberFormat("@");
-      rng.setValues(keys.slice(i, j + 1).map(function (r) { return toRow_(name, rows[r]); }));
+      sh.getRange(keys[i], 1, j - i + 1, w).setValues(keys.slice(i, j + 1).map(function (r) { return toRow_(name, rows[r]); }));
       i = j + 1;
     }
   });
@@ -740,7 +744,15 @@ function Utilities_fmt_(t) { var d = new Date(t + 9 * 3600000); return d.toISOSt
 function seatKeyOk_(grid, key) { var m = /^(\d+)-(\d+)$/.exec(key || ""); return !!(m && grid[+m[1]] && grid[+m[1]].charAt(+m[2]) === "S"); }
 
 // 🛒 장터 품목 (학생에게 보내는 모양 · 그림은 따로)
-function shopView_(it) { return { id: it.id, name: it.name, desc: it.desc || "", price: it.price || 0, stock: it.stock == null ? -1 : it.stock, imgV: it.imgV || 0 }; }
+function shopView_(it) { return { id: it.id, name: it.name, desc: it.desc || "", price: it.price || 0, stock: it.stock == null ? -1 : it.stock, imgV: it.imgV || 0, kind: it.kind || "" }; }
+// 🎟 자리 다시 뽑기권 : 장터 품목 중 kind = "reroll" · 산 기록마다 (산 수량 - 쓴 수량) 만큼 남아 있어요
+function rerollIds_() { var o = {}; rows_("shopItems").forEach(function (x) { if (x.kind === "reroll") o[x.id] = 1; }); return o; }
+function rerollLeft_(b) { return Math.max(0, (b.qty || 0) - (b.used || 0)); }
+function rerollRows_(sid) {
+  var ids = rerollIds_();
+  return rows_("shopBuys").filter(function (b) { return ids[b.itemId] && b.status === "own" && (!sid || b.sid === sid) && rerollLeft_(b) > 0; })
+    .sort(function (a, b) { return a.at - b.at; });
+}
 function imgOk_(d) { return typeof d === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(d) && d.length <= 200000; }
 
 function addPoints_(sid, amount, kind, reason, ref) {
@@ -974,7 +986,7 @@ var STU = {
     var id = id_();
     if (total > 0) addPoints_(me.id, -total, "shop", "🛒 장터: " + it.name + " × " + q, id);
     insert_("shopBuys", [{ id: id, sid: me.id, itemId: it.id, name: it.name, qty: q, price: it.price || 0, total: total, status: "own", at: now_(), givenAt: null }]);
-    return { message: "🛒 " + it.name + " " + q + "개를 샀어요! 선생님께 가서 말하고 받으세요.", total: total };
+    return { message: it.kind === "reroll" ? "🎟 " + it.name + " " + q + "장을 샀어요! 자리 배치 결과가 나오면 선생님께 말하고 쓸 수 있어요." : "🛒 " + it.name + " " + q + "개를 샀어요! 선생님께 가서 말하고 받으세요.", total: total };
   },
   // 🏅 임무 완료! 포인트 받기 : 일을 할 때마다 선생님 비밀번호로 확인 → 그때마다 포인트 (하루 여러 번)
   roleStamp: function (me, d) {
@@ -1165,7 +1177,7 @@ var STU = {
 /* =====================================================================
    선생님 기능
    ===================================================================== */
-var TEA_READ = { presentLoad: 1, tState: 1, seatInit: 1, seatHistList: 1, seatHistGet: 1, seatPickGet: 1, seatBackupList: 1, seatBackupRestore: 1 }; // 읽기만 : 자물쇠 없이 빠르게
+var TEA_READ = { rerollList: 1, presentLoad: 1, tState: 1, seatInit: 1, seatHistList: 1, seatHistGet: 1, seatPickGet: 1, seatBackupList: 1, seatBackupRestore: 1 }; // 읽기만 : 자물쇠 없이 빠르게
 var TEA = {
   // 선생님 화면 자료 : 처음엔 전부, 그다음부터는 바뀐 표에 해당하는 것만 (tv 비교)
   tState: function (d) {
@@ -1175,7 +1187,7 @@ var TEA = {
       settings: ["settings"], students: ["students"], balances: ["ledger"], ledger: ["ledger"], events: ["events", "contribs"], contribs: ["contribs"],
       music: ["music"], roles: ["roles"], assigns: ["assigns"], roleLogs: ["roleLogs"], devices: ["devices"], terms: ["terms"], apps: ["apps"],
       evals: ["evals"], phase: ["settings"], criteria: ["settings"], marks: ["marks"], seat: ["seatLive", "seatTickets"],
-      shopItems: ["shopItems"], shopBuys: ["shopBuys"]
+      shopItems: ["shopItems"], shopBuys: ["shopBuys"], rerollLog: ["rerollLog"]
     };
     var tabs = {}, tv = { k: tvLoad_().k, t: {} };
     Object.keys(PARTS).forEach(function (k) { PARTS[k].forEach(function (n) { tabs[n] = 1; }); });
@@ -1196,6 +1208,7 @@ var TEA = {
       roleLogs: function () { return rows_("roleLogs").map(clean_); },
       shopItems: function () { return rows_("shopItems").map(clean_).sort(function (a, b) { return a.order - b.order || a.createdAt - b.createdAt; }); },
       shopBuys: function () { return rows_("shopBuys").map(clean_); },
+      rerollLog: function () { return rows_("rerollLog").map(clean_).sort(function (a, b) { return b.at - a.at; }).slice(0, 300); },
       devices: function () { return rows_("devices").map(clean_); },
       terms: function () { return rows_("terms").map(clean_); },
       apps: function () { return rows_("apps").map(clean_); },
@@ -1550,6 +1563,7 @@ var TEA = {
     var it = x.id ? rows_("shopItems").filter(function (r) { return r.id === x.id; })[0] : null;
     var f = { name: name, desc: str_(x.desc, 80), price: Math.max(0, Math.min(9999, int_(x.price, 0))),
               stock: x.stock == null || x.stock === "" || int_(x.stock, -1) < 0 ? -1 : Math.min(9999, int_(x.stock, 0)), active: x.active !== false };
+    if (x.kind != null) f.kind = x.kind === "reroll" ? "reroll" : "";
     if (x.img != null && x.img !== "") need_(imgOk_(x.img), "그림이 너무 크거나 올바르지 않아요.");
     if (!it) { it = Object.assign({ id: id_(), order: rows_("shopItems").length, imgV: 0, createdAt: now_() }, f); insert_("shopItems", [it]); }
     else { Object.keys(f).forEach(function (k) { it[k] = f[k]; }); }
@@ -1570,18 +1584,48 @@ var TEA = {
   // 건네줬어요 (여러 개 한꺼번에) · 되돌리기
   shopGive: function (d) {
     var n = 0, on = d.undo ? "own" : "given";
-    (d.ids || []).forEach(function (id) { var b = rows_("shopBuys").filter(function (r) { return r.id === id; })[0]; if (b && b.status !== "refunded" && b.status !== on) { b.status = on; b.givenAt = d.undo ? null : now_(); save_("shopBuys", b); n++; } });
+    var rr = rerollIds_();
+    (d.ids || []).forEach(function (id) { var b = rows_("shopBuys").filter(function (r) { return r.id === id; })[0]; if (b && !rr[b.itemId] && b.status !== "refunded" && b.status !== on) { b.status = on; b.givenAt = d.undo ? null : now_(); save_("shopBuys", b); n++; } });
     return { count: n };
   },
   // 환불 : 포인트 돌려주고 수량도 되돌려요
   shopRefund: function (d) {
     var b = rows_("shopBuys").filter(function (r) { return r.id === d.id; })[0];
     need_(b && b.status !== "refunded", "이미 환불했거나 없는 기록이에요.");
+    need_(!(b.used > 0), "이미 쓴 뽑기권이 있는 기록이라 환불할 수 없어요.");
     b.status = "refunded"; save_("shopBuys", b);
     if (b.total > 0) addPoints_(b.sid, b.total, "shop", "🛒 장터 환불: " + b.name + " × " + b.qty, b.id);
     var it = rows_("shopItems").filter(function (r) { return r.id === b.itemId; })[0];
     if (it && it.stock >= 0) { it.stock += b.qty; save_("shopItems", it); }
     return true;
+  },
+  // 🎟 자리 다시 뽑기권 : 가진 학생 목록 (1장 이상인 학생만) + 최근 사용 기록
+  rerollList: function () {
+    var st = {}; rows_("students").forEach(function (s) { st[s.id] = s; });
+    var by = {};
+    rerollRows_().forEach(function (b) { var s = st[b.sid]; if (s && s.active) by[b.sid] = (by[b.sid] || 0) + rerollLeft_(b); });
+    var list = Object.keys(by).filter(function (sid) { return by[sid] > 0; }).map(function (sid) { return { sid: sid, num: st[sid].num, name: st[sid].name, gender: st[sid].gender || "", n: by[sid] }; })
+      .sort(function (a, b) { return a.num - b.num; });
+    var ids = rerollIds_();
+    return { hasItem: Object.keys(ids).length > 0, list: list,
+             log: rows_("rerollLog").sort(function (a, b) { return b.at - a.at; }).slice(0, 30).map(clean_) };
+  },
+  // 🎟 학생의 자리 다시 뽑기권 1장 쓰기 : 가장 먼저 산 것부터 1장 차감 + 기록 + 학생에게 알림
+  rerollUse: function (d) {
+    var sid = String(d.sid || "");
+    var stu = rows_("students").filter(function (s) { return s.id === sid; })[0];
+    need_(stu && stu.active, "없는 학생이에요.");
+    var rows = rerollRows_(sid);
+    if (!rows.length) throw UErr("NO_TICKET", (stu.name || stu.num + "번") + " 학생은 자리 다시 뽑기권이 없어요.");
+    var b = rows[0];
+    b.used = (b.used || 0) + 1;
+    if (rerollLeft_(b) <= 0) { b.status = "used"; b.givenAt = now_(); }
+    save_("shopBuys", b);
+    var left = rerollRows_(sid).reduce(function (a, x) { return a + rerollLeft_(x); }, 0);
+    var title = str_(d.title, 40);
+    insert_("rerollLog", [{ id: id_(), sid: sid, buyId: b.id, left: left, title: title, at: now_() }]);
+    note_(sid, "🎟 자리 다시 뽑기권 1장을 썼어요" + (title ? " (" + title + ")" : "") + " · 남은 뽑기권 " + left + "장", "shop");
+    return { left: left, name: stu.name, num: stu.num };
   },
   // 🎤 발표 관리 : 뽑기·자발 발표 기록은 한 덩어리로 저장 (학생 이름은 시트 명단에서)
   presentLoad: function () { return { data: blobGet_("blobs", "present") }; },
