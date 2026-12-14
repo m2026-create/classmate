@@ -188,9 +188,11 @@ var T = {
   shopBuys:  [["id","s"],["sid","s"],["itemId","s"],["name","s"],["qty","n"],["price","n"],["total","n"],["status","s"],["at","n"],["givenAt","n"],["used","n"]],
   // 🎟 자리 다시 뽑기권을 쓴 기록 (누가 · 몇 장 남았는지 · 어느 자리표에서)
   rerollLog: [["id","s"],["sid","s"],["buyId","s"],["left","n"],["title","s"],["at","n"]],
+  // 🙋 학생 포인트 신청 : kind = present(발표 횟수) | etc(다른 사유) · status = pending / ok / no / undone
+  ptReqs: [["id","s"],["sid","s"],["kind","s"],["count","n"],["reason","s"],["amount","n"],["status","s"],["at","n"],["doneAt","n"],["ledgerId","s"]],
   shopImg:   [["key","s"],["i","n"],["v","s"]]
 };
-var LOG_TABLES = ["ledger", "contribs", "music", "roleLogs", "notes", "shopBuys", "rerollLog"];
+var LOG_TABLES = ["ledger", "contribs", "music", "roleLogs", "notes", "shopBuys", "rerollLog", "ptReqs"];
 var CHUNK = 40000; // 시트 한 칸에 5만 자까지 들어가요
 var ROLE_MINUTES = 30; // 역할 관리 화면에 비밀번호로 들어간 뒤 유지되는 시간(분)
 var DATA_WARN = 20000, DATA_DANGER = 50000; // 기록 줄 수 기준
@@ -215,8 +217,8 @@ function doGet() {
    · 캐시는 6시간 지나거나 지워지면 시트에서 다시 읽어요. (시트를 손으로 고쳤다면 설정 → '시트에서 다시 읽기')
    · TV2 : { s: 스키마, k: 캐시 열쇠, n: 다음 번호, v: 전체 버전, t: { 표이름: [버전, 조각 수, 줄 수] } }
    --------------------------------------------------------------------- */
-var SCHEMA_V = "hub-2026-12-05a";
-var BUILD = "2026-12-05a"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
+var SCHEMA_V = "hub-2026-12-14a";
+var BUILD = "2026-12-14a"; // 화면 파일과 짝이 맞는지 확인용 (고칠 때마다 바뀜)
 var _cache = {}, _tv = null, _dirty = {}, _miss = {}, _sh = {}, _inLock = false, _pend = {}, _next = {};
 function cache_() { return CacheService.getScriptCache(); }
 function tvLoad_(fresh) {
@@ -760,6 +762,26 @@ function addPoints_(sid, amount, kind, reason, ref) {
   if (_pb) _pb.push(row); else insert_("ledger", [row]);
   return row;
 }
+var PT_REASONS_DEF = ["발표", "숙제", "도움 주기", "봉사", "칭찬", "규칙 지키기", "약속 안 지킴"];
+function ptReasons_(st) {
+  try { var a = JSON.parse(st.ptReasons || "null"); if (Array.isArray(a)) return a.map(function (x) { return str_(x, 20); }).filter(String).slice(0, 20); } catch (e) {}
+  return PT_REASONS_DEF.slice();
+}
+// 👑 학급 회장 : 선생님이 고른 학생(들) · 권한은 '발표 포인트 주기'만
+function presIds_() { try { var a = JSON.parse(settings_().presidents || "[]"); return Array.isArray(a) ? a.map(String) : []; } catch (e) { return []; } }
+function isPres_(sid) { return presIds_().indexOf(String(sid)) >= 0; }
+var REQ_KEEP = 7 * 864e5; // 신청 기록은 일주일 동안 보여요
+function reqView_(r) { return { id: r.id, sid: r.sid, kind: r.kind, count: r.count || 0, reason: r.reason || "", amount: r.amount || 0, status: r.status, at: r.at, doneAt: r.doneAt || 0 }; }
+function reqLive_(r, now) { return r.status === "pending" || (now - (r.doneAt || r.at)) < REQ_KEEP; }
+function presInfo_(me) {
+  var st = settingsPublic_(), my = String(me.id);
+  return {
+    on: st.presOn, pt: st.reqPresentPt,
+    roster: rows_("students").filter(function (s) { return s.active; }).sort(function (a, b) { return a.num - b.num; }).map(function (s) { return { id: s.id, num: s.num, name: s.name || "", av: s.avatar === "girl" || (!s.avatar && s.gender === "F") ? "girl" : "boy" }; }),
+    log: rows_("ledger").filter(function (l) { return l.ref === my && String(l.reason || "").indexOf("👑 회장 발표 체크") === 0; })
+      .sort(function (a, b) { return b.at - a.at; }).slice(0, 40).map(function (l) { return { sid: l.sid, amount: l.amount, reason: l.reason, at: l.at, undone: !!l.undone }; })
+  };
+}
 function settingsPublic_() {
   var st = settings_();
   return {
@@ -773,7 +795,13 @@ function settingsPublic_() {
     musicPerMin: Math.max(0, int_(st.musicPerMin, 0)),        // 1분당 포인트 (0 = 재생 시간 고르기 안 함)
     musicMaxMin: Math.max(1, Math.min(10, int_(st.musicMaxMin, 4))), // 학생이 고를 수 있는 최대 분
     musicOpen: bool_(st.musicOpen, true),
-    pointName: st.pointName || "포인트"
+    pointName: st.pointName || "포인트",
+    ptReasons: ptReasons_(st),                                   // 포인트 지급 '자주 쓰는 문구' (선생님이 정해요)
+    reqOn: bool_(st.reqOn, true),                                // 🙋 학생 포인트 신청 받기
+    reqPresentPt: Math.max(1, Math.min(100, int_(st.reqPresentPt, 1))), // 발표 1번당 포인트
+    reqMax: Math.max(1, Math.min(1000, int_(st.reqMax, 10))),    // 다른 사유로 한 번에 신청할 수 있는 최대 포인트
+    presOn: bool_(st.presOn, true),                              // 👑 학급 회장 발표 포인트 주기 켜기
+    presidents: presIds_()                                       // 👑 학급 회장 (학생 id)
   };
 }
 
@@ -897,7 +925,7 @@ function saveDay_(me, r, d) {
 /* =====================================================================
    학생 기능
    ===================================================================== */
-var STU_WRITE = { shopBuy: 1, roleStamp: 1, roleSign: 1, updateProfile: 1, changePw: 1, contribute: 1, musicRequest: 1, roleSave: 1, roleApply: 1, notesRead: 1, seatPick: 1, seatUnpick: 1 };
+var STU_WRITE = { presPay: 1, ptReqAdd: 1, ptReqCancel: 1, shopBuy: 1, roleStamp: 1, roleSign: 1, updateProfile: 1, changePw: 1, contribute: 1, musicRequest: 1, roleSave: 1, roleApply: 1, notesRead: 1, seatPick: 1, seatUnpick: 1 };
 var STU = {
   me: function (me) {
     var now = now_();
@@ -921,8 +949,60 @@ var STU = {
       shop: { items: rows_("shopItems").filter(function (x) { return x.active; }).sort(function (a, b) { return a.order - b.order || a.createdAt - b.createdAt; }).map(shopView_),
               mine: rows_("shopBuys").filter(function (b) { return b.sid === me.id && b.status !== "refunded"; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 80).map(clean_) },
       music: rows_("music").filter(function (m) { return m.sid === me.id; }).map(function (m) { m = clean_(m); delete m.note; return m; }).sort(function (a, b) { return b.createdAt - a.createdAt; }).slice(0, 10),
-      recent: rows_("ledger").filter(function (l) { return l.sid === me.id; }).map(clean_).sort(function (a, b) { return b.at - a.at; }).slice(0, 5)
+      recent: rows_("ledger").filter(function (l) { return l.sid === me.id; }).map(clean_).sort(function (a, b) { return b.at - a.at; }).slice(0, 5),
+      ptReqs: rows_("ptReqs").filter(function (r) { return r.sid === me.id && reqLive_(r, now); }).sort(function (a, b) { return b.at - a.at; }).slice(0, 30).map(reqView_),
+      pres: isPres_(me.id) ? presInfo_(me) : null
     };
+  },
+  // 👑 회장 : 체크한 발표 횟수 × 선생님이 정한 발표 포인트를 지급 (금액은 서버에서 계산)
+  presPay: function (me, d) {
+    need_(isPres_(me.id), "학급 회장만 할 수 있어요.");
+    var st = settingsPublic_();
+    if (!st.presOn) throw UErr("CLOSED", "선생님이 지금은 회장 발표 포인트를 꺼 두었어요.");
+    var pt = st.reqPresentPt, counts = d.counts || {}, list = [];
+    Object.keys(counts).forEach(function (sid) {
+      var c = int_(counts[sid], 0), s = student_(sid);
+      if (c < 1) return;
+      need_(c <= 10, "한 학생에게 한 번에 10번까지만 줄 수 있어요.");
+      need_(s && s.active, "없는 학생이 있어요.");
+      list.push({ s: s, c: c });
+    });
+    need_(list.length, "발표한 친구를 먼저 체크해 주세요.");
+    need_(list.length <= 60, "너무 많아요.");
+    var total = 0, who = (me.name || me.num + "번");
+    batch_(function () {
+      list.forEach(function (x) {
+        addPoints_(x.s.id, x.c * pt, "give", "👑 회장 발표 체크: 발표 " + x.c + "번 × " + pt + " (" + who + ")", me.id);
+        total += x.c * pt;
+      });
+    });
+    return { message: "👑 " + list.length + "명에게 발표 " + st.pointName + " 모두 " + total + " 지급했어요!", count: list.length, total: total };
+  },
+  // 🙋 포인트 신청 : 발표 횟수 또는 다른 사유 + 포인트
+  ptReqAdd: function (me, d) {
+    var st = settingsPublic_();
+    if (!st.reqOn) throw UErr("CLOSED", "지금은 포인트 신청을 받지 않아요.");
+    var mine = rows_("ptReqs").filter(function (r) { return r.sid === me.id && r.status === "pending"; });
+    if (mine.length >= 5) throw UErr("TOO_MANY", "기다리는 신청이 5개 있어요. 선생님이 확인한 뒤에 더 신청해요.");
+    var row = { id: id_(), sid: me.id, status: "pending", at: now_(), doneAt: 0, ledgerId: "" };
+    if (d.kind === "present") {
+      var c = int_(d.count, 0);
+      need_(c >= 1 && c <= 30, "발표 횟수는 1~30번으로 적어 주세요.");
+      row.kind = "present"; row.count = c; row.reason = "발표 " + c + "번"; row.amount = c * st.reqPresentPt;
+    } else {
+      var why = str_(d.reason, 40), a = int_(d.amount, 0);
+      need_(why.length >= 2, "사유를 2글자 이상 적어 주세요.");
+      need_(a >= 1 && a <= st.reqMax, st.pointName + "는 1~" + st.reqMax + " 사이로 적어 주세요.");
+      row.kind = "etc"; row.count = 0; row.reason = why; row.amount = a;
+    }
+    insert_("ptReqs", [row]);
+    return { message: "🙋 " + row.reason + " · " + row.amount + " " + st.pointName + " 신청했어요! 선생님이 확인하면 들어와요.", req: reqView_(row) };
+  },
+  ptReqCancel: function (me, d) {
+    var r = rows_("ptReqs").filter(function (x) { return x.id === d.id && x.sid === me.id; })[0];
+    need_(r && r.status === "pending", "이미 선생님이 확인한 신청이에요.");
+    rewrite_("ptReqs", rows_("ptReqs").filter(function (x) { return x.id !== r.id; }));
+    return { message: "신청을 취소했어요." };
   },
   // 역할 관리 화면 들어가기 : 내 비밀번호를 한 번 더 확인
   roleEnter: function (me, d) {
@@ -1187,7 +1267,7 @@ var TEA = {
       settings: ["settings"], students: ["students"], balances: ["ledger"], ledger: ["ledger"], events: ["events", "contribs"], contribs: ["contribs"],
       music: ["music"], roles: ["roles"], assigns: ["assigns"], roleLogs: ["roleLogs"], devices: ["devices"], terms: ["terms"], apps: ["apps"],
       evals: ["evals"], phase: ["settings"], criteria: ["settings"], marks: ["marks"], seat: ["seatLive", "seatTickets"],
-      shopItems: ["shopItems"], shopBuys: ["shopBuys"], rerollLog: ["rerollLog"]
+      shopItems: ["shopItems"], shopBuys: ["shopBuys"], rerollLog: ["rerollLog"], ptReqs: ["ptReqs"]
     };
     var tabs = {}, tv = { k: tvLoad_().k, t: {} };
     Object.keys(PARTS).forEach(function (k) { PARTS[k].forEach(function (n) { tabs[n] = 1; }); });
@@ -1208,6 +1288,7 @@ var TEA = {
       roleLogs: function () { return rows_("roleLogs").map(clean_); },
       shopItems: function () { return rows_("shopItems").map(clean_).sort(function (a, b) { return a.order - b.order || a.createdAt - b.createdAt; }); },
       shopBuys: function () { return rows_("shopBuys").map(clean_); },
+      ptReqs: function () { var now = now_(); return rows_("ptReqs").filter(function (r) { return reqLive_(r, now); }).sort(function (a, b) { return b.at - a.at; }).map(function (r) { var v = reqView_(r); v.ledgerId = r.ledgerId || ""; return v; }); },
       rerollLog: function () { return rows_("rerollLog").map(clean_).sort(function (a, b) { return b.at - a.at; }).slice(0, 300); },
       devices: function () { return rows_("devices").map(clean_); },
       terms: function () { return rows_("terms").map(clean_); },
@@ -1329,6 +1410,43 @@ var TEA = {
     });
     return { count: n, total: total };
   },
+  // 🙋 학생 포인트 신청 승인(ok) / 거절(no) : 고른 것만 또는 모두
+  ptReqDecide: function (d) {
+    var ok = !!d.ok, want = {}, now = now_(), n = 0, total = 0, pt = settingsPublic_().pointName;
+    (d.ids || []).forEach(function (id) { want[String(id)] = 1; });
+    var rows = rows_("ptReqs").filter(function (r) { return r.status === "pending" && (d.all || want[r.id]); });
+    need_(rows.length, "확인할 신청을 골라 주세요.");
+    batch_(function () {
+      rows.forEach(function (r) {
+        if (!student_(r.sid)) return;
+        if (ok) {
+          var l = addPoints_(r.sid, r.amount, "give", "🙋 신청 승인: " + r.reason, r.id);
+          r.status = "ok"; r.ledgerId = l.id; total += r.amount;
+          note_(r.sid, "✅ 포인트 신청이 승인됐어요! " + r.reason + " +" + r.amount + " " + pt, "req");
+        } else {
+          r.status = "no";
+          note_(r.sid, "🙅 포인트 신청이 거절됐어요: " + r.reason, "req");
+        }
+        r.doneAt = now; save_("ptReqs", r); n++;
+      });
+    });
+    return { count: n, total: total };
+  },
+  // 승인한 신청 되돌리기 : 준 포인트를 회수해요 (기록은 '되돌림'으로 남아요)
+  ptReqUndo: function (d) {
+    var r = rows_("ptReqs").filter(function (x) { return x.id === d.id; })[0];
+    need_(r, "없는 신청이에요.");
+    if (r.status === "no") { r.status = "pending"; r.doneAt = 0; save_("ptReqs", r); return { pending: true }; } // 거절 취소 → 다시 대기
+    need_(r.status === "ok", "승인한 신청만 되돌릴 수 있어요.");
+    var l = rows_("ledger").filter(function (x) { return x.id === r.ledgerId; })[0];
+    if (l && !l.undone) {
+      l.undone = true; save_("ledger", l);
+      addPoints_(r.sid, -r.amount, "undo", "되돌리기: 🙋 신청 승인 " + r.reason, l.id); // (이미 썼으면 마이너스가 될 수 있어요)
+    }
+    r.status = "undone"; r.doneAt = now_(); save_("ptReqs", r);
+    note_(r.sid, "↩️ 선생님이 포인트 신청 승인을 되돌렸어요: " + r.reason + " -" + r.amount, "req");
+    return { ok: true, negative: balance_(r.sid) < 0 };
+  },
   ledgerUndo: function (d) {
     var l = rows_("ledger").filter(function (x) { return x.id === d.id; })[0];
     if (!l) throw UErr("BAD", "없는 기록이에요.");
@@ -1412,7 +1530,13 @@ var TEA = {
     ids.forEach(function (id) { var m = rows_("music").filter(function (x) { return x.id === id; })[0]; if (m && m.status !== d.status) { TEA.musicSet({ id: id, status: d.status }); n++; } });
     return { count: n };
   },
-  musicDelete: function (d) { rewrite_("music", rows_("music").filter(function (m) { return m.id !== d.id; })); return true; },
+  // 신청곡 삭제 : 한 곡(id) · 여러 곡(ids) · 들은 곡 모두(played)
+  musicDelete: function (d) {
+    var ids = {}; (d.ids || (d.id ? [d.id] : [])).forEach(function (x) { ids[String(x)] = 1; });
+    var before = rows_("music").length;
+    rewrite_("music", rows_("music").filter(function (m) { return !(ids[m.id] || (d.played && m.played)); }));
+    return { count: before - rows_("music").length };
+  },
   musicResetPlayed: function () {
     rows_("music").forEach(function (m) { if (m.played) { m.played = false; m.playedAt = null; save_("music", m); } });
     return true;
@@ -1835,6 +1959,19 @@ var TEA = {
     if (d.musicAuto != null) setSetting_("musicAuto", d.musicAuto ? "true" : "false");     // 끝나면 자동으로 다음 뽑기
     if (d.musicPerMin != null) setSetting_("musicPerMin", String(Math.max(0, Math.min(1000, int_(d.musicPerMin, 0)))));
     if (d.musicMaxMin != null) setSetting_("musicMaxMin", String(Math.max(1, Math.min(10, int_(d.musicMaxMin, 4)))));
+    if (d.ptReasons != null) {
+      var rs = (Array.isArray(d.ptReasons) ? d.ptReasons : []).map(function (x) { return str_(x, 20); }).filter(String);
+      var seen = {}; rs = rs.filter(function (x) { if (seen[x]) return false; seen[x] = 1; return true; }).slice(0, 20);
+      setSetting_("ptReasons", JSON.stringify(rs));
+    }
+    if (d.reqOn != null) setSetting_("reqOn", d.reqOn ? "true" : "false");
+    if (d.reqPresentPt != null) setSetting_("reqPresentPt", String(Math.max(1, Math.min(100, int_(d.reqPresentPt, 1)))));
+    if (d.presOn != null) setSetting_("presOn", d.presOn ? "true" : "false");
+    if (d.presidents != null) {
+      var ok = {}; rows_("students").forEach(function (x) { if (x.active) ok[x.id] = 1; });
+      setSetting_("presidents", JSON.stringify((Array.isArray(d.presidents) ? d.presidents : []).map(String).filter(function (x, i, a) { return ok[x] && a.indexOf(x) === i; }).slice(0, 5)));
+    }
+    if (d.reqMax != null) setSetting_("reqMax", String(Math.max(1, Math.min(1000, int_(d.reqMax, 10)))));
     return true;
   },
   teacherPwChange: function (d) {
